@@ -1,0 +1,16 @@
+SDK decision: local use only, unmodified and replaceable.
+
+@chaitin-ai/octobus-sdk 0.6.2 is LGPL-3.0-only. Keep it an external
+Node dependency, allow users to replace it and retain its license.
+The SDK's package/LICENSE matches sdk/LICENSE in the upstream tree.
+See https://github.com/chaitin/OctoBus/tree/v0.11.0/sdk and
+https://www.gnu.org/licenses/lgpl-3.0.html. The LGPL incorporates
+https://www.gnu.org/licenses/gpl-3.0.html.
+
+OctoBus v0.11.0 is a separate GPLv3 program. agent-compose v2612.4.0
+is AGPLv3. Their licenses remain with their respective distributions.
+Do not vendor or redistribute these tools, a bundled SDK, or a combined
+binary under this repository's Unlicense. Review license texts, notices,
+source availability and relinking obligations before distribution or
+hosting modified network services. This project grants no additional
+rights to third-party software.

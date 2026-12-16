@@ -1,0 +1,20 @@
+export GOTOOLCHAIN := local
+export GOWORK := off
+
+.PHONY: verify-toolchain check-images smoke-scheduler test
+verify-toolchain:
+	bash scripts/verify-toolchain.sh
+	npm ci --ignore-scripts
+	go mod verify
+	node_modules/.bin/protoc-gen-es --version | grep -Fx 'protoc-gen-es v2.17.0'
+	node_modules/.bin/octobus version | grep -Fx 'version: v0.11.0'
+
+check-images:
+	bash scripts/verify-toolchain.sh --require-images
+
+smoke-scheduler:
+	bash tests/upstream/agent-compose-command-smoke.sh
+
+test: verify-toolchain smoke-scheduler
+	bash scripts/verify-repo-boundary.sh
+	bash scripts/test-verify-repo-boundary.sh

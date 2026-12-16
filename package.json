@@ -1,0 +1,23 @@
+{
+  "name": "reprobe",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.14.0",
+    "npm": "11.12.1"
+  },
+  "packageManager": "npm@11.12.1",
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@chaitin-ai/octobus-sdk": "0.6.2",
+    "@connectrpc/connect": "2.4.1",
+    "@connectrpc/connect-node": "2.4.1"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@chaitin-ai/octobus": "0.11.0",
+    "@types/node": "24.10.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
