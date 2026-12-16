@@ -148,6 +148,41 @@ describe('ResponseAccumulator', () => {
     expect(() => acc.push(oversized)).toThrow(RtspParseError);
   });
 
+  it('rejects a header block that crosses the cap when the terminator arrives in a later chunk', () => {
+    const acc = new ResponseAccumulator();
+    // First chunk stays under the cap and carries no terminator, so it is
+    // buffered; the second chunk pushes the header region past the cap and
+    // delivers the CRLFCRLF terminator in the same push.
+    const head = Buffer.concat([
+      Buffer.from('RTSP/1.0 401 Unauthorized\r\nX-Fill: '),
+      Buffer.alloc(MAX_HEADER_BYTES * 2, 0x61),
+      Buffer.from('\r\n\r\n'),
+    ]);
+    const splitAt = Math.floor(MAX_HEADER_BYTES * 0.75);
+    acc.push(head.subarray(0, splitAt));
+    expect(acc.isComplete).toBe(false);
+    let caught: unknown;
+    try {
+      acc.push(head.subarray(splitAt));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(RtspParseError);
+    expect((caught as RtspParseError).code).toBe('HEADER_TOO_LARGE');
+  });
+
+  it('rejects a header value containing an isolated carriage return', () => {
+    const acc = new ResponseAccumulator();
+    expect(() =>
+      acc.push(
+        Buffer.from(
+          'RTSP/1.0 200 OK\r\nX-Test: benign\rvalue\r\nContent-Length: 0\r\n\r\n',
+          'latin1',
+        ),
+      ),
+    ).toThrow(RtspParseError);
+  });
+
   it('rejects responses with more headers than the count cap', () => {
     const acc = new ResponseAccumulator();
     const lines = ['RTSP/1.0 200 OK'];

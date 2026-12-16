@@ -210,6 +210,16 @@ export function generateAuthorization(input: AuthorizationInput): string {
   if (useQop && !challenge.qop.includes('auth')) {
     throw new DigestParseError('Digest challenge offers qop but not auth');
   }
+  if (
+    !useQop &&
+    (challenge.algorithm === 'MD5-sess' || challenge.algorithm === 'SHA-256-sess')
+  ) {
+    // RFC 7616 section 6.1: the -sess variants mix the cnonce into HA1, so
+    // without qop=auth the cnonce never reaches the server and it cannot
+    // verify the response. Fail closed instead of emitting a doomed
+    // Authorization header.
+    throw new DigestParseError('Digest -sess algorithm requires a qop=auth challenge');
+  }
 
   const family = challenge.algorithm.startsWith('SHA-256') ? 'sha256' : 'md5';
   const a1 = `${username}:${challenge.realm}:${password}`;

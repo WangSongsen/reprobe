@@ -248,6 +248,23 @@ describe('generateAuthorization', () => {
     ).toThrow(DigestParseError);
   });
 
+  it.each(['MD5-sess', 'SHA-256-sess'])(
+    'rejects a %s challenge without qop (RFC 7616 requires qop=auth for -sess)',
+    (algorithm) => {
+      const challenge = parseDigestChallenge(`realm="r", nonce="n", algorithm=${algorithm}`);
+      expect(() =>
+        generateAuthorization({
+          username: 'u',
+          password: 'p',
+          method: 'DESCRIBE',
+          uri: '/stream',
+          challenge,
+          cnonce: 'a'.repeat(32),
+        }),
+      ).toThrow(DigestParseError);
+    },
+  );
+
   it('includes opaque when the challenge carries one', () => {
     const header = authorizationFor('realm="r", nonce="n", opaque="op-1"', 'pw');
     expect(extractField(header, 'opaque')).toBe('op-1');

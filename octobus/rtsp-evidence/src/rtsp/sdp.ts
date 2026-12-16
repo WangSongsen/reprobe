@@ -6,7 +6,8 @@
 // complete SDP parse success"). Empty or malformed bodies are invalid.
 // ---------------------------------------------------------------------------
 
-const MAX_SDP_BYTES = 256 * 1024;
+import { MAX_BODY_BYTES as MAX_SDP_BYTES } from './parser.js';
+
 const LINE_PATTERN = /^[a-z]=/;
 const CONTROL_BYTES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 

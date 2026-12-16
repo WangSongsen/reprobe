@@ -45,7 +45,9 @@ export interface RtspResponse {
 const STATUS_LINE_PATTERN = /^(RTSP\/1\.0)[ \t]+([0-9]{3})(?:[ \t]+([^\r\n]*))?$/;
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const SCHEME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const VALUE_CONTROL_CHARS = /[\u0000-\u0008\u000a-\u001f\u007f]/;
+// 0x0d (\r) is listed explicitly: a bare CR inside a header value must be
+// rejected just like every other control character.
+const VALUE_CONTROL_CHARS = /[\u0000-\u0008\u000a-\u000c\u000d\u000e-\u001f\u007f]/;
 // Schemes we can name when deciding how to split a comma-separated challenge
 // list. Unknown vendor schemes still parse; the decision layer only ever
 // accepts Digest (SAF-003).
@@ -177,6 +179,13 @@ export class ResponseAccumulator {
         throw new RtspParseError('HEADER_TOO_LARGE', 'RTSP response headers exceed the size cap');
       }
       return;
+    }
+    // The terminator offset is exactly the header region size (buffer
+    // [0, terminator)); enforce the same cap here so an oversized region
+    // cannot sneak in when the terminator arrives together with the last
+    // chunk instead of being buffered without it.
+    if (terminator > MAX_HEADER_BYTES) {
+      throw new RtspParseError('HEADER_TOO_LARGE', 'RTSP response headers exceed the size cap');
     }
     const headerRegion = this.buffer.subarray(0, terminator).toString('latin1');
     const lines = headerRegion.split('\r\n');

@@ -26,8 +26,14 @@ import { ResponseAccumulator, RtspParseError, type RtspResponse } from './parser
 export const DEFAULT_USER_AGENT = 'reprobe-rtsp-evidence/0.1.0';
 
 // Restricted error taxonomy (design §6.2). The client only produces the
-// transport/protocol subset; invalid_sdp and unexpected_status are verdict
-// inputs handled by the probe orchestration.
+// transport/protocol subset (deadline_exceeded, dns_failure,
+// connection_refused, connection_reset, io_error, malformed_rtsp,
+// challenge_mismatch). unsupported_auth_scheme, invalid_sdp and
+// unexpected_status are forward declarations for the probe layer, which
+// derives them from the client's outcomes: an unsupported scheme surfaces
+// as the 'unsupported_auth' outcome kind (never as an error class), and
+// SDP validity / status-code verdicts are probe-level judgments. The
+// client never emits these three members.
 export type RtspErrorClass =
   | 'deadline_exceeded'
   | 'dns_failure'
