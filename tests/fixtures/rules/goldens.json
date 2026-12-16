@@ -1,0 +1,75 @@
+[
+  {
+    "name": "anonymous access is unauthorized",
+    "attempts": [
+      {"kind": "anonymous", "outcome": "accepted", "realm": ""}
+    ],
+    "verdict": "unauthorized",
+    "reason_code": "ANONYMOUS_ACCESS_ACCEPTED",
+    "rule_id": "RTSP-AUTH-001"
+  },
+  {
+    "name": "historical credential accepted and control rejected",
+    "attempts": [
+      {"kind": "anonymous", "outcome": "rejected", "realm": "a"},
+      {"kind": "historical_credential", "outcome": "accepted", "realm": "a"},
+      {"kind": "negative_control", "outcome": "rejected", "realm": "a"}
+    ],
+    "verdict": "confirmed",
+    "reason_code": "HISTORICAL_ACCEPTED_CONTROL_REJECTED",
+    "rule_id": "RTSP-AUTH-002"
+  },
+  {
+    "name": "all credentials rejected",
+    "attempts": [
+      {"kind": "anonymous", "outcome": "rejected", "realm": "b"},
+      {"kind": "historical_credential", "outcome": "rejected", "realm": "b"},
+      {"kind": "negative_control", "outcome": "rejected", "realm": "b"}
+    ],
+    "verdict": "fixed",
+    "reason_code": "HISTORICAL_REJECTED_CONTROLS_REJECTED",
+    "rule_id": "RTSP-AUTH-003"
+  },
+  {
+    "name": "historical and negative both accepted",
+    "attempts": [
+      {"kind": "anonymous", "outcome": "rejected", "realm": "c"},
+      {"kind": "historical_credential", "outcome": "accepted", "realm": "c"},
+      {"kind": "negative_control", "outcome": "accepted", "realm": "c"}
+    ],
+    "verdict": "inconclusive",
+    "reason_code": "HISTORICAL_AND_NEGATIVE_ACCEPTED",
+    "rule_id": "RTSP-AUTH-004"
+  },
+  {
+    "name": "negative accepted while historical rejected",
+    "attempts": [
+      {"kind": "anonymous", "outcome": "rejected", "realm": "d"},
+      {"kind": "historical_credential", "outcome": "rejected", "realm": "d"},
+      {"kind": "negative_control", "outcome": "accepted", "realm": "d"}
+    ],
+    "verdict": "inconclusive",
+    "reason_code": "CREDENTIAL_INDEPENDENT_ACCEPTANCE",
+    "rule_id": "RTSP-AUTH-006"
+  },
+  {
+    "name": "realm mismatch is incomparable",
+    "attempts": [
+      {"kind": "anonymous", "outcome": "rejected", "realm": "e"},
+      {"kind": "historical_credential", "outcome": "accepted", "realm": "f"},
+      {"kind": "negative_control", "outcome": "rejected", "realm": "e"}
+    ],
+    "verdict": "inconclusive",
+    "reason_code": "INSUFFICIENT_OR_INCOMPARABLE_EVIDENCE",
+    "rule_id": "RTSP-AUTH-005"
+  },
+  {
+    "name": "timeout prefix is inconclusive",
+    "attempts": [
+      {"kind": "anonymous", "outcome": "timeout", "realm": ""}
+    ],
+    "verdict": "inconclusive",
+    "reason_code": "INSUFFICIENT_OR_INCOMPARABLE_EVIDENCE",
+    "rule_id": "RTSP-AUTH-005"
+  }
+]

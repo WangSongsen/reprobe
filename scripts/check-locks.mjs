@@ -46,8 +46,8 @@ const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest(
 assert.equal(sha256("package-lock.json"), "e493e38bd504b535260b6fa86c78e03e61119c5591204e065b5341abe76e655c");
 // Freeze the complete graph before calling Go, including unused modules,
 // tool paths and any directives that could redirect code generation.
-assert.equal(sha256("go.mod"), "36e5ada84d2cb538b2833ee8c3cdd6f2656dd36b0f7ee66f07045356ddfbb952", "go.mod integrity mismatch");
-assert.equal(sha256("go.sum"), "a5cc5bd839124ba1c1a3b2e7afb2ab295e3d5a810e637c6f996b0108bc5c742c", "go.sum integrity mismatch");
+assert.equal(sha256("go.mod"), "38b177a28eb59bd9c8a734e6b913c87c859d1ea0c3f63da9feb3747c9d03e5e0", "go.mod integrity mismatch");
+assert.equal(sha256("go.sum"), "f2e8f6d062a4d422285d843e23f98227b4a23b8ede6b00bfd069c2d66d026ca7", "go.sum integrity mismatch");
 const mod = JSON.parse(execFileSync("go", ["mod", "edit", "-json"]));
 assert.equal(mod.Module.Path, "github.com/WangSongsen/reprobe");
 assert.equal(mod.Go, "1.26.12");
@@ -60,5 +60,6 @@ assert.deepEqual(Object.fromEntries(mod.Require.map(({ Path, Version }) => [Path
   "connectrpc.com/connect/v2": "v2.0.1",
   "github.com/santhosh-tekuri/jsonschema/v6": "v6.0.3",
   "github.com/spf13/cobra": "v1.10.2",
+  "golang.org/x/text": "v0.14.0",
   "google.golang.org/protobuf": "v1.36.12",
 });

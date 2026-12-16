@@ -29,6 +29,17 @@ type RetestResult struct {
 	EvaluatedAt        string   `json:"evaluated_at"`
 }
 
+// Result is the deterministic knowledge decision before task metadata and
+// artifact timestamps are bound into a RetestResult by the application layer.
+// It intentionally contains no Prompt or advisory fields.
+type Result struct {
+	Verdict          Verdict  `json:"verdict"`
+	ReasonCode       string   `json:"reason_code"`
+	EvidenceRefs     []string `json:"evidence_refs"`
+	KnowledgeRuleIDs []string `json:"knowledge_rule_ids"`
+	KnowledgeVersion string   `json:"knowledge_version"`
+}
+
 var (
 	reasonCode       = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
 	errInvalidResult = errors.New("invalid retest result")

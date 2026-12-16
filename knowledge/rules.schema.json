@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reprobe.local/schemas/rules.schema.json",
+  "title": "Reprobe executable knowledge rules",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "knowledge_version", "rules"],
+  "properties": {
+    "schema_version": {"const": "reprobe.rules.v1"},
+    "knowledge_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/rule"}
+    }
+  },
+  "$defs": {
+    "nonemptyText": {"type": "string", "minLength": 1, "maxLength": 512},
+    "textList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/nonemptyText"}
+    },
+    "factPath": {"type": "string", "minLength": 1, "maxLength": 128},
+    "scalar": {"type": ["string", "integer", "boolean", "null"]},
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["all"],
+          "properties": {
+            "all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/condition"}}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["any"],
+          "properties": {
+            "any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/condition"}}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["eq"],
+          "properties": {
+            "eq": {
+              "type": "array",
+              "prefixItems": [{"$ref": "#/$defs/factPath"}, {"$ref": "#/$defs/scalar"}],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["exists"],
+          "properties": {"exists": {"$ref": "#/$defs/factPath"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["all_equal"],
+          "properties": {
+            "all_equal": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/factPath"}
+            }
+          }
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "ref"],
+      "properties": {
+        "type": {"enum": ["derived_practice", "derived_synthetic", "local_experiment", "public_reference"]},
+        "ref": {"type": "string", "minLength": 1, "maxLength": 256},
+        "synthetic": {"type": "boolean"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"const": "derived_synthetic"}}, "required": ["type"]},
+          "then": {"required": ["synthetic"], "properties": {"synthetic": {"const": true}}},
+          "else": {"properties": {"synthetic": {"const": false}}}
+        }
+      ]
+    },
+    "evidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "kinds"],
+          "properties": {
+            "mode": {"const": "required_kinds"},
+            "kinds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"enum": ["anonymous", "historical_credential", "negative_control"]}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {"mode": {"const": "all_available"}}
+        }
+      ]
+    },
+    "unusableField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "reason"],
+      "properties": {
+        "path": {"$ref": "#/$defs/factPath"},
+        "reason": {"$ref": "#/$defs/nonemptyText"}
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "sequence", "verdict", "reason_code", "evidence", "source", "scope",
+        "known_false_positives", "known_false_negatives", "bypass_notes", "unusable_fields"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]{0,63}$"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "default": {"type": "boolean"},
+        "when": {"$ref": "#/$defs/condition"},
+        "verdict": {"enum": ["confirmed", "fixed", "unauthorized", "inconclusive"]},
+        "reason_code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$"},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "source": {"$ref": "#/$defs/source"},
+        "scope": {"$ref": "#/$defs/textList"},
+        "known_false_positives": {"$ref": "#/$defs/textList"},
+        "known_false_negatives": {"$ref": "#/$defs/textList"},
+        "bypass_notes": {"$ref": "#/$defs/textList"},
+        "unusable_fields": {
+          "type": "array",
+          "minItems": 2,
+          "items": {"$ref": "#/$defs/unusableField"}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"default": {"const": true}}, "required": ["default"]},
+          "then": {"not": {"required": ["when"]}},
+          "else": {"required": ["when"]}
+        }
+      ]
+    }
+  }
+}

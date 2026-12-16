@@ -1,0 +1,160 @@
+{
+  "schema_version": "reprobe.rules.v1",
+  "knowledge_version": "1.0.0",
+  "rules": [
+    {
+      "id": "RTSP-AUTH-001",
+      "sequence": 1,
+      "when": {"eq": ["attempt.anonymous.outcome", "accepted"]},
+      "verdict": "unauthorized",
+      "reason_code": "ANONYMOUS_ACCESS_ACCEPTED",
+      "evidence": {"mode": "required_kinds", "kinds": ["anonymous"]},
+      "source": {"type": "derived_practice", "ref": "provenance.md#p1-unauthorized-is-not-a-weak-credential"},
+      "scope": ["rtsp", "digest"],
+      "known_false_positives": ["A protocol-success response must include a valid SDP; a bare status code is insufficient."],
+      "known_false_negatives": ["A device may expose a different path anonymously while protecting the historical path."],
+      "bypass_notes": ["Stop after proven anonymous access; do not attach a historical username or password to the finding."],
+      "unusable_fields": [
+        {"path": "attempt.*.latency_ms", "reason": "Engineering telemetry only; latency does not prove authentication state."},
+        {"path": "network.ttl", "reason": "Weak device-identity signal absent from the evidence contract and irrelevant to credential causality."}
+      ]
+    },
+    {
+      "id": "RTSP-AUTH-002",
+      "sequence": 2,
+      "when": {"all": [
+        {"eq": ["attempt.anonymous.outcome", "rejected"]},
+        {"eq": ["attempt.historical_credential.outcome", "accepted"]},
+        {"eq": ["attempt.negative_control.outcome", "rejected"]},
+        {"eq": ["attempt.anonymous.auth_scheme", "digest"]},
+        {"eq": ["attempt.historical_credential.auth_scheme", "digest"]},
+        {"eq": ["attempt.negative_control.auth_scheme", "digest"]},
+        {"all_equal": [
+          "attempt.anonymous.realm_fingerprint",
+          "attempt.historical_credential.realm_fingerprint",
+          "attempt.negative_control.realm_fingerprint"
+        ]}
+      ]},
+      "verdict": "confirmed",
+      "reason_code": "HISTORICAL_ACCEPTED_CONTROL_REJECTED",
+      "evidence": {"mode": "required_kinds", "kinds": ["anonymous", "historical_credential", "negative_control"]},
+      "source": {"type": "derived_practice", "ref": "provenance.md#p2-credential-causality-needs-a-negative-control"},
+      "scope": ["rtsp", "digest"],
+      "known_false_positives": ["Stateful services can return a cached success unless each attempt is independently authenticated."],
+      "known_false_negatives": ["Rate limiting or account lockout can reject the historical credential before it is evaluated."],
+      "bypass_notes": ["Different Digest realm fingerprints make the three observations non-comparable."],
+      "unusable_fields": [
+        {"path": "attempt.*.latency_ms", "reason": "Engineering telemetry only; latency does not prove authentication state."},
+        {"path": "network.ttl", "reason": "Weak device-identity signal absent from the evidence contract and irrelevant to credential causality."}
+      ]
+    },
+    {
+      "id": "RTSP-AUTH-003",
+      "sequence": 3,
+      "when": {"all": [
+        {"eq": ["attempt.anonymous.outcome", "rejected"]},
+        {"eq": ["attempt.historical_credential.outcome", "rejected"]},
+        {"eq": ["attempt.negative_control.outcome", "rejected"]},
+        {"eq": ["attempt.anonymous.auth_scheme", "digest"]},
+        {"eq": ["attempt.historical_credential.auth_scheme", "digest"]},
+        {"eq": ["attempt.negative_control.auth_scheme", "digest"]},
+        {"all_equal": [
+          "attempt.anonymous.realm_fingerprint",
+          "attempt.historical_credential.realm_fingerprint",
+          "attempt.negative_control.realm_fingerprint"
+        ]}
+      ]},
+      "verdict": "fixed",
+      "reason_code": "HISTORICAL_REJECTED_CONTROLS_REJECTED",
+      "evidence": {"mode": "required_kinds", "kinds": ["anonymous", "historical_credential", "negative_control"]},
+      "source": {"type": "derived_practice", "ref": "provenance.md#p3-timeout-is-not-remediation"},
+      "scope": ["rtsp", "digest"],
+      "known_false_positives": ["A transparent security device can synthesize identical challenges without reaching the camera."],
+      "known_false_negatives": ["A changed realm or path prevents a fixed verdict even when the password was changed."],
+      "bypass_notes": ["Fixed is scoped to the historical credential, path and observation; it is not a claim that the device is safe."],
+      "unusable_fields": [
+        {"path": "attempt.*.latency_ms", "reason": "Engineering telemetry only; latency does not prove authentication state."},
+        {"path": "network.ttl", "reason": "Weak device-identity signal absent from the evidence contract and irrelevant to credential causality."}
+      ]
+    },
+    {
+      "id": "RTSP-AUTH-004",
+      "sequence": 4,
+      "when": {"all": [
+        {"eq": ["attempt.anonymous.outcome", "rejected"]},
+        {"eq": ["attempt.historical_credential.outcome", "accepted"]},
+        {"eq": ["attempt.negative_control.outcome", "accepted"]},
+        {"eq": ["attempt.anonymous.auth_scheme", "digest"]},
+        {"eq": ["attempt.historical_credential.auth_scheme", "digest"]},
+        {"eq": ["attempt.negative_control.auth_scheme", "digest"]},
+        {"all_equal": [
+          "attempt.anonymous.realm_fingerprint",
+          "attempt.historical_credential.realm_fingerprint",
+          "attempt.negative_control.realm_fingerprint"
+        ]}
+      ]},
+      "verdict": "inconclusive",
+      "reason_code": "HISTORICAL_AND_NEGATIVE_ACCEPTED",
+      "evidence": {"mode": "required_kinds", "kinds": ["anonymous", "historical_credential", "negative_control"]},
+      "source": {"type": "derived_practice", "ref": "provenance.md#p2-credential-causality-needs-a-negative-control"},
+      "scope": ["rtsp", "digest"],
+      "known_false_positives": ["An invalid control can accidentally equal a newly configured credential only if control generation is broken."],
+      "known_false_negatives": ["Authentication state can be polluted by connection reuse or server-side sessions."],
+      "bypass_notes": ["Do not report the historical password when success is independent of the password value."],
+      "unusable_fields": [
+        {"path": "attempt.*.latency_ms", "reason": "Engineering telemetry only; latency does not prove authentication state."},
+        {"path": "network.ttl", "reason": "Weak device-identity signal absent from the evidence contract and irrelevant to credential causality."}
+      ]
+    },
+    {
+      "id": "RTSP-AUTH-006",
+      "sequence": 5,
+      "when": {"all": [
+        {"eq": ["attempt.anonymous.outcome", "rejected"]},
+        {"eq": ["attempt.historical_credential.outcome", "rejected"]},
+        {"eq": ["attempt.negative_control.outcome", "accepted"]},
+        {"eq": ["attempt.anonymous.auth_scheme", "digest"]},
+        {"eq": ["attempt.historical_credential.auth_scheme", "digest"]},
+        {"eq": ["attempt.negative_control.auth_scheme", "digest"]},
+        {"all_equal": [
+          "attempt.anonymous.realm_fingerprint",
+          "attempt.historical_credential.realm_fingerprint",
+          "attempt.negative_control.realm_fingerprint"
+        ]}
+      ]},
+      "verdict": "inconclusive",
+      "reason_code": "CREDENTIAL_INDEPENDENT_ACCEPTANCE",
+      "evidence": {"mode": "required_kinds", "kinds": ["anonymous", "historical_credential", "negative_control"]},
+      "source": {
+        "type": "derived_synthetic",
+        "ref": "provenance.md#p4-negative-control-only-acceptance-is-a-synthetic-boundary",
+        "synthetic": true
+      },
+      "scope": ["rtsp", "digest"],
+      "known_false_positives": ["A synthetic fixture can produce this combination without matching a real device implementation."],
+      "known_false_negatives": ["A one-shot retest cannot distinguish state pollution from a credential-independent bypass."],
+      "bypass_notes": ["This is a derived synthetic boundary, not a claim that the exact combination occurred in the legacy project."],
+      "unusable_fields": [
+        {"path": "attempt.*.latency_ms", "reason": "Engineering telemetry only; latency does not prove authentication state."},
+        {"path": "network.ttl", "reason": "Weak device-identity signal absent from the evidence contract and irrelevant to credential causality."}
+      ]
+    },
+    {
+      "id": "RTSP-AUTH-005",
+      "sequence": 999,
+      "default": true,
+      "verdict": "inconclusive",
+      "reason_code": "INSUFFICIENT_OR_INCOMPARABLE_EVIDENCE",
+      "evidence": {"mode": "all_available"},
+      "source": {"type": "derived_practice", "ref": "provenance.md#p3-timeout-is-not-remediation"},
+      "scope": ["rtsp", "digest"],
+      "known_false_positives": ["The default rule intentionally refuses to infer a definitive vulnerability state."],
+      "known_false_negatives": ["A real finding can remain inconclusive when required controls are missing."],
+      "bypass_notes": ["Timeout, connection, protocol, unsupported authentication and challenge mismatch all fail closed here."],
+      "unusable_fields": [
+        {"path": "attempt.*.latency_ms", "reason": "Engineering telemetry only; latency does not prove authentication state."},
+        {"path": "network.ttl", "reason": "Weak device-identity signal absent from the evidence contract and irrelevant to credential causality."}
+      ]
+    }
+  ]
+}
