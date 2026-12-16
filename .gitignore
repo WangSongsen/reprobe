@@ -1,0 +1,27 @@
+# Private documentation and implementation notes.
+/docs/exam/
+/docs/superpowers/
+/.superpowers/
+
+# Runtime task and artifact stores.
+/artifacts/
+/.reprobe/
+/state/
+/runtime/
+/tasks/*
+!/tasks/examples/
+
+# Local environments and credentials.
+.env*
+!/.env.example
+secrets/
+.secrets
+.secrets.*
+*.key
+*.pem
+*.p12
+*.pfx
+id_dsa
+id_ecdsa
+id_ed25519
+id_rsa
