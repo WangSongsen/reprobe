@@ -1,0 +1,107 @@
+syntax = "proto3";
+
+package reprobe.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/WangSongsen/reprobe/gen/go/reprobe/v1;reprobev1";
+
+service RTSPEvidenceService {
+  // Policy rejections return PermissionDenied before an evidence bundle exists.
+  rpc RetestRTSPWeakCredential(RetestRTSPWeakCredentialRequest) returns (RetestRTSPWeakCredentialResponse);
+}
+
+message RetestRTSPWeakCredentialRequest {
+  string run_id = 1;
+  string scope_id = 2;
+  string authorization_receipt_ref = 3;
+  string target_alias = 4;
+  string host = 5;
+  uint32 port = 6;
+  string path = 7;
+  string credential_ref = 8;
+  // v1 validates the 3000 ms attempt deadline and the 20000 ms total budget.
+  // The service policy owns transport, attempt kinds and round-trip limits.
+  uint32 attempt_timeout_ms = 9;
+  uint32 total_timeout_ms = 10;
+}
+
+message RetestRTSPWeakCredentialResponse {
+  EvidenceBundle evidence = 1;
+  string audit_event_id = 2;
+}
+
+message EvidenceBundle {
+  string schema_version = 1;
+  string evidence_id = 2;
+  // The caller verifies that this matches the request run_id.
+  string run_id = 3;
+  string fingerprint_key_id = 4;
+  string target_fingerprint = 5;
+  ProbeSpec probe = 6;
+  repeated Attempt attempts = 7;
+  string collector_version = 8;
+  google.protobuf.Timestamp collected_at = 9;
+}
+
+message ProbeSpec {
+  string protocol = 1;
+  string method = 2;
+  uint32 timeout_ms = 3;
+  uint32 credential_groups = 4;
+  uint32 max_network_round_trips = 5;
+}
+
+message Attempt {
+  string id = 1;
+  AttemptKind kind = 2;
+  AttemptOutcome outcome = 3;
+  optional uint32 rtsp_status = 4;
+  optional AuthScheme auth_scheme = 5;
+  optional string realm_fingerprint = 6;
+  // Present only for a response whose SDP can be evaluated. False marks invalid or missing SDP on a 200.
+  optional bool sdp_valid = 7;
+  // Absent for ACCEPTED and REJECTED.
+  optional ErrorClass error_class = 8;
+  // Elapsed from before dialing through response parsing or failure. Absent if dialing never started.
+  optional uint32 latency_ms = 9;
+}
+
+enum AttemptKind {
+  ATTEMPT_KIND_UNSPECIFIED = 0;
+  ATTEMPT_KIND_ANONYMOUS = 1;
+  ATTEMPT_KIND_HISTORICAL_CREDENTIAL = 2;
+  ATTEMPT_KIND_NEGATIVE_CONTROL = 3;
+}
+
+enum AttemptOutcome {
+  ATTEMPT_OUTCOME_UNSPECIFIED = 0;
+  ATTEMPT_OUTCOME_ACCEPTED = 1;
+  ATTEMPT_OUTCOME_REJECTED = 2;
+  ATTEMPT_OUTCOME_TIMEOUT = 3;
+  ATTEMPT_OUTCOME_CONNECTION_ERROR = 4;
+  ATTEMPT_OUTCOME_PROTOCOL_ERROR = 5;
+  ATTEMPT_OUTCOME_UNSUPPORTED_AUTH = 6;
+}
+
+enum AuthScheme {
+  AUTH_SCHEME_UNSPECIFIED = 0;
+  AUTH_SCHEME_DIGEST = 1;
+  AUTH_SCHEME_BASIC = 2;
+  AUTH_SCHEME_OTHER = 3;
+}
+
+enum ErrorClass {
+  ERROR_CLASS_UNSPECIFIED = 0;
+  ERROR_CLASS_DEADLINE_EXCEEDED = 1;
+  ERROR_CLASS_TOTAL_BUDGET_EXHAUSTED = 2;
+  ERROR_CLASS_DNS_FAILURE = 3;
+  ERROR_CLASS_CONNECTION_REFUSED = 4;
+  ERROR_CLASS_CONNECTION_RESET = 5;
+  ERROR_CLASS_IO_ERROR = 6;
+  ERROR_CLASS_MALFORMED_RTSP = 7;
+  ERROR_CLASS_INVALID_SDP = 8;
+  ERROR_CLASS_UNEXPECTED_STATUS = 9;
+  ERROR_CLASS_CHALLENGE_MISMATCH = 10;
+  ERROR_CLASS_UNSUPPORTED_AUTH_SCHEME = 11;
+}

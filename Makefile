@@ -14,6 +14,8 @@ smoke-scheduler:
 	bash tests/upstream/agent-compose-command-smoke.sh
 
 test: verify-toolchain smoke-scheduler
+	go test ./...
+	npm test
 	bash scripts/test-verify-toolchain.sh
 	bash scripts/verify-repo-boundary.sh
 	bash scripts/test-verify-repo-boundary.sh
