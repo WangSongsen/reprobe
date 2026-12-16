@@ -42,9 +42,9 @@ ignored_paths=(
     .superpowers/sdd/ledger.md
     artifacts/run/report.json
     tasks/task.json
-    tasks/pending/task.json
-    tasks/running/task.json
-    tasks/completed/task.json
+    tasks/inbox/task.json
+    tasks/processing/task.json
+    tasks/done/task.json
     tasks/failed/task.json
     tasks/.state/lease.json
     state/lease.json

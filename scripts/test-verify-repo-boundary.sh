@@ -49,4 +49,20 @@ git -C "$fixture" check-ignore -q -- docs/exam/draft.md
 expect_rejection 'rejects a local exclude for a protected path' \
     'path must be ignored by the root .gitignore: docs/exam/draft.md'
 
+# Each approved state must be protected by the portable root rule, even
+# when a local exclude would otherwise keep that state effectively ignored.
+for state in inbox processing done failed; do
+    sed '\|^/tasks/\*$|d' "$repo_root/.gitignore" > "$fixture/.gitignore"
+    printf '/tasks/task.json\n/tasks/.state/\n/tasks/pending/\n/tasks/running/\n/tasks/completed/\n' >> "$fixture/.gitignore"
+    for other in inbox processing done failed; do
+        if [[ "$other" != "$state" ]]; then
+            printf '/tasks/%s/\n' "$other" >> "$fixture/.gitignore"
+        fi
+    done
+    printf '/tasks/%s/\n' "$state" > "$fixture/.git/info/exclude"
+    git -C "$fixture" check-ignore -q -- "tasks/$state/task.json"
+    expect_rejection "rejects a local exclude for tasks/$state" \
+        "path must be ignored by the root .gitignore: tasks/$state/task.json"
+done
+
 exit "$failed"

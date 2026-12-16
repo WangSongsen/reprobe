@@ -22,6 +22,26 @@ reject_before_generators() {
     fi
 }
 
+# Removing the SDK decision must fail before either Go generator runs.
+sed '/^SDK decision: local use only, unmodified and replaceable\.$/d' "$root/THIRD_PARTY_NOTICES" > THIRD_PARTY_NOTICES
+reject_before_generators 'missing SDK decision' 'SDK decision missing'
+cp "$root/THIRD_PARTY_NOTICES" .
+
+# Change exactly one integrity character, keeping its format valid.
+node --input-type=module - <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+const path = "package-lock.json";
+const original = readFileSync(path, "utf8");
+const integrity = JSON.parse(original).packages["node_modules/@chaitin-ai/octobus-sdk"].integrity;
+assert.equal(integrity[7], "J");
+const modified = original.replace(integrity, integrity.slice(0, 7) + "A" + integrity.slice(8));
+assert.notEqual(modified, original);
+writeFileSync(path, modified);
+JS
+reject_before_generators 'modified SDK lock integrity' 'sha512-AKb6eAOh/'
+cp "$root/package-lock.json" .
+
 # Repackage the real CLI with a modified entry point that still reports the pin.
 mkdir npm-fixture
 tar -xzf "$NPM_ARCHIVE" -C npm-fixture
