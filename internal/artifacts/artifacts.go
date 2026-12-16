@@ -126,9 +126,21 @@ func (s *Store) indexPathFor(taskID, hash, version string) string {
 	return filepath.Join(s.root, "idempotency", sum+".json")
 }
 
-func (s *Store) markerExists(runID, name string) bool {
+// markerExists reports whether the named marker file is present. Only
+// os.IsNotExist is swallowed: any other stat error (permission, I/O, a run
+// path that is not a directory) is returned so callers fail closed instead
+// of silently treating an unreadable run as marker-free and proceeding to
+// rewrite it.
+func (s *Store) markerExists(runID, name string) (bool, error) {
 	_, err := os.Stat(filepath.Join(s.runDir(runID), name))
-	return err == nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 func (s *Store) runDirExists(runID string) bool {

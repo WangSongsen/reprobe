@@ -411,7 +411,13 @@ func TestConcurrentFullRunsDistinctKeys(t *testing.T) {
 				errs <- fmt.Errorf("action = %v", action)
 				return
 			}
-			task, evidence, result := coreFixturesVersioned(t, run.ID(), version)
+			// Fixtures are prepared through the error-returning helper:
+			// t.Fatalf must never run inside a goroutine.
+			task, evidence, result, err := coreFixturesVersionedErr(run.ID(), version)
+			if err != nil {
+				errs <- fmt.Errorf("fixtures for version %s: %w", version, err)
+				return
+			}
 			if err := run.WriteCore(task, evidence, result); err != nil {
 				errs <- err
 				return
@@ -469,4 +475,29 @@ func mustReadIndex(t *testing.T, store *Store) idempotencyIndex {
 		t.Fatalf("readIndex: %v", err)
 	}
 	return index
+}
+
+// markerExists must fail closed: only os.IsNotExist is swallowed, any other
+// stat error (here ENOTDIR from a run path that is a file) surfaces instead
+// of silently reporting "marker absent" and letting callers rewrite the run.
+func TestMarkerExistsSurfacesStatErrors(t *testing.T) {
+	store, root := openStore(t)
+	if err := os.WriteFile(filepath.Join(root, "runs", "run-badpath"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("plant file at run path: %v", err)
+	}
+	exists, err := store.markerExists("run-badpath", tamperedName)
+	if err == nil {
+		t.Fatal("markerExists: err = nil, want the stat error surfaced")
+	}
+	if exists {
+		t.Fatal("markerExists: exists = true on a stat error, want false")
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		t.Fatal("markerExists: err must not masquerade as not-exist")
+	}
+	// The propagation is observable end-to-end: Verify returns the stat
+	// error instead of misjudging the run.
+	if err := store.Verify("run-badpath"); err == nil {
+		t.Fatal("Verify: err = nil, want the stat error propagated")
+	}
 }

@@ -16,27 +16,8 @@ const tmpPrefix = ".tmp-"
 // an atomic rename. Readers can never observe a torn file.
 func atomicWrite(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	suffix, err := tmpSuffix()
+	tmp, err := writeTemp(dir, data)
 	if err != nil {
-		return err
-	}
-	tmp := filepath.Join(dir, tmpPrefix+suffix)
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -44,6 +25,38 @@ func atomicWrite(path string, data []byte) error {
 		return err
 	}
 	return syncDir(dir)
+}
+
+// writeTemp durably stages data in a fresh same-directory temp file: O_EXCL
+// create, full write, fsync and close. On any failure the temp file is
+// removed. The caller owns the publish step (Rename or Link) plus the
+// directory fsync; that step is where atomicWrite and writeIndexExclusive
+// diverge, so it stays out of this helper.
+func writeTemp(dir string, data []byte) (tmpPath string, err error) {
+	suffix, err := tmpSuffix()
+	if err != nil {
+		return "", err
+	}
+	tmp := filepath.Join(dir, tmpPrefix+suffix)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
 }
 
 // syncDir flushes the directory entry itself so the rename survives a crash.

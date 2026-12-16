@@ -144,6 +144,45 @@ func TestWriteCoreBindingMismatchRejected(t *testing.T) {
 	}
 }
 
+// A malformed artifact is rejected with ErrInvalidInput while the underlying
+// domain parse error stays visible in the message: the cause is preserved,
+// not discarded, so the caller can tell malformed JSON from a binding
+// mismatch.
+func TestWriteCoreMalformedArtifactPreservesParseCause(t *testing.T) {
+	cases := []struct {
+		name, artifact, cause string
+		mangle                func(task, evidence, result []byte) ([]byte, []byte, []byte)
+	}{
+		{"task", "task artifact", "invalid retest task", func(task, evidence, result []byte) ([]byte, []byte, []byte) {
+			return []byte("not json"), evidence, result
+		}},
+		{"evidence", "evidence artifact", "invalid evidence bundle", func(task, evidence, result []byte) ([]byte, []byte, []byte) {
+			return task, []byte("not json"), result
+		}},
+		{"result", "result artifact", "invalid retest result", func(task, evidence, result []byte) ([]byte, []byte, []byte) {
+			return task, evidence, []byte("not json")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store, _ := openStore(t)
+			run, runID := storeBegin(t, store)
+			task, evidence, result := coreFixtures(t, runID)
+			task, evidence, result = tc.mangle(task, evidence, result)
+			err := run.WriteCore(task, evidence, result)
+			if !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("WriteCore: err = %v, want ErrInvalidInput", err)
+			}
+			if !strings.Contains(err.Error(), tc.artifact) {
+				t.Fatalf("WriteCore: err = %v, want it to name the %s", err, tc.artifact)
+			}
+			if !strings.Contains(err.Error(), tc.cause) {
+				t.Fatalf("WriteCore: err = %v, want the underlying cause %q preserved", err, tc.cause)
+			}
+		})
+	}
+}
+
 func TestWriteCoreRefusedAfterTamperedMarker(t *testing.T) {
 	store, root := openStore(t)
 	run, runID := probeRun(t, store)

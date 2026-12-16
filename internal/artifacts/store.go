@@ -60,7 +60,10 @@ func (s *Store) Begin(taskID, normalizedTaskHash, knowledgeVersion string) (*Run
 		unlock()
 		return run, action, err
 	}
-	return nil, 0, errors.New("artifacts: idempotency index contention")
+	// Every create round lost the exclusive-creation race to another
+	// process. Reuse the contention sentinel so callers can recognize the
+	// situation with errors.Is even after the retry budget is spent.
+	return nil, 0, fmt.Errorf("%w: unresolved after three rounds", errIndexContended)
 }
 
 // beginExisting resolves Begin against a fresh index snapshot. Callers must
@@ -76,10 +79,18 @@ func (s *Store) beginExisting(indexPath string, index idempotencyIndex,
 			return nil, 0, err
 		}
 	}
-	if s.markerExists(runID, tamperedName) {
+	tampered, err := s.markerExists(runID, tamperedName)
+	if err != nil {
+		return nil, 0, err
+	}
+	if tampered {
 		return nil, 0, fmt.Errorf("%w: run %s", ErrTampered, runID)
 	}
-	if s.markerExists(runID, incompleteName) {
+	incomplete, err := s.markerExists(runID, incompleteName)
+	if err != nil {
+		return nil, 0, err
+	}
+	if incomplete {
 		return s.startReplacementRun(indexPath, index, taskID, normalizedTaskHash, knowledgeVersion)
 	}
 	switch err := s.verify(runID); {
@@ -93,7 +104,11 @@ func (s *Store) beginExisting(indexPath string, index idempotencyIndex,
 			return nil, 0, fmt.Errorf("%w: run %s does not match idempotency index", ErrTampered, runID)
 		}
 		action := ActionResume
-		if s.markerExists(runID, completionName) {
+		complete, err := s.markerExists(runID, completionName)
+		if err != nil {
+			return nil, 0, err
+		}
+		if complete {
 			action = ActionReuse
 		}
 		return &Run{store: s, runID: runID, taskID: taskID,
@@ -184,6 +199,13 @@ func (s *Store) ForceNewRun(taskID, normalizedTaskHash, knowledgeVersion, reason
 	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		// Unlike Begin's createRun, this branch does not retry on EEXIST
+		// from the exclusive creation: under the single-dispatcher
+		// architecture ForceNewRun is only reached after Begin resolved
+		// the key, so a second writer for the same key cannot be racing
+		// here. If a future multi-writer design ever allows one, the
+		// losing writer's EEXIST surfaces directly to the caller — which
+		// fails closed instead of silently proceeding on stale state.
 		index = idempotencyIndex{
 			SchemaVersion:      "reprobe.idempotency.v1",
 			TaskID:             taskID,
@@ -235,7 +257,11 @@ func (s *Store) Verify(runID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.markerExists(runID, tamperedName) {
+	tampered, err := s.markerExists(runID, tamperedName)
+	if err != nil {
+		return err
+	}
+	if tampered {
 		return fmt.Errorf("%w: run %s", ErrTampered, runID)
 	}
 	if err := s.verify(runID); err != nil {
@@ -250,7 +276,11 @@ func (s *Store) Verify(runID string) error {
 // verify recomputes integrity without side effects. A nil return means the
 // probe-complete marker (and completion, if present) is valid.
 func (s *Store) verify(runID string) error {
-	if s.markerExists(runID, incompleteName) {
+	incomplete, err := s.markerExists(runID, incompleteName)
+	if err != nil {
+		return err
+	}
+	if incomplete {
 		return verifyErr(ErrIncomplete, "")
 	}
 	dir := s.runDir(runID)
@@ -265,7 +295,11 @@ func (s *Store) verify(runID string) error {
 		return err
 	}
 	manifestHash := sha256hex(manifestRaw)
-	if s.markerExists(runID, probeCompleteName) {
+	probeComplete, err := s.markerExists(runID, probeCompleteName)
+	if err != nil {
+		return err
+	}
+	if probeComplete {
 		raw, err := os.ReadFile(filepath.Join(dir, probeCompleteName))
 		if err != nil {
 			return err
@@ -274,12 +308,21 @@ func (s *Store) verify(runID string) error {
 		if decodeStrict(raw, &marker) != nil || !marker.valid(runID, manifestHash, s.key) {
 			return verifyErr(ErrTampered, tamperMarkerSchema)
 		}
-	} else if s.markerExists(runID, completionName) {
-		return verifyErr(ErrTampered, tamperMarkerMissing)
 	} else {
+		complete, err := s.markerExists(runID, completionName)
+		if err != nil {
+			return err
+		}
+		if complete {
+			return verifyErr(ErrTampered, tamperMarkerMissing)
+		}
 		return verifyErr(ErrIncomplete, "")
 	}
-	if s.markerExists(runID, completionName) {
+	complete, err := s.markerExists(runID, completionName)
+	if err != nil {
+		return err
+	}
+	if complete {
 		raw, err := os.ReadFile(filepath.Join(dir, completionName))
 		if err != nil {
 			return err
@@ -296,10 +339,18 @@ func (s *Store) readManifest(runID string) (coreManifest, []byte, error) {
 	raw, err := os.ReadFile(filepath.Join(s.runDir(runID), manifestName))
 	if errors.Is(err, os.ErrNotExist) {
 		// A torn core is incomplete; a torn core under existing markers is not.
-		if s.markerExists(runID, probeCompleteName) {
+		probeComplete, merr := s.markerExists(runID, probeCompleteName)
+		if merr != nil {
+			return coreManifest{}, nil, merr
+		}
+		if probeComplete {
 			return coreManifest{}, nil, verifyErr(ErrTampered, tamperCoreManifestMissing)
 		}
-		if s.markerExists(runID, completionName) {
+		complete, merr := s.markerExists(runID, completionName)
+		if merr != nil {
+			return coreManifest{}, nil, merr
+		}
+		if complete {
 			return coreManifest{}, nil, verifyErr(ErrTampered, tamperMarkerMissing)
 		}
 		return coreManifest{}, nil, verifyErr(ErrIncomplete, "")
@@ -380,27 +431,9 @@ func (s *Store) writeIndexExclusive(indexPath string, index idempotencyIndex) er
 	if err != nil {
 		return err
 	}
-	suffix, err := tmpSuffix()
+	dir := filepath.Dir(indexPath)
+	tmp, err := writeTemp(dir, raw)
 	if err != nil {
-		return err
-	}
-	tmp := filepath.Join(filepath.Dir(indexPath), tmpPrefix+suffix)
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Link(tmp, indexPath); err != nil {
@@ -408,7 +441,7 @@ func (s *Store) writeIndexExclusive(indexPath string, index idempotencyIndex) er
 		return err
 	}
 	_ = os.Remove(tmp)
-	return syncDir(filepath.Dir(indexPath))
+	return syncDir(dir)
 }
 
 // lockIndex serializes read-modify-write cycles on one idempotency index
@@ -417,6 +450,15 @@ func (s *Store) writeIndexExclusive(indexPath string, index idempotencyIndex) er
 // participant must open the same stable path to contend on the same lock.
 // The kernel drops the lock on process exit, so a crashed holder cannot
 // wedge the key.
+//
+// Portability: syscall.Flock is Unix-only; like the hard-link publish and
+// directory fsync this package already relies on Unix semantics throughout.
+// syscall is deprecated, so a future cleanup should switch to
+// golang.org/x/sys/unix.Flock with identical behavior. flock(2) can also
+// fail with EINTR when interrupted by a signal: Go surfaces that error
+// rather than retrying, and the current code propagates it (fail-closed);
+// a bounded retry loop may be worth adding if that ever shows up in the
+// field.
 func (s *Store) lockIndex(indexPath string) (unlock func(), err error) {
 	f, err := os.OpenFile(indexPath+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -460,7 +502,11 @@ func (s *Store) readIndex(indexPath string) (idempotencyIndex, error) {
 }
 
 func (s *Store) writeIncompleteMarker(runID string) error {
-	if s.markerExists(runID, incompleteName) {
+	incomplete, err := s.markerExists(runID, incompleteName)
+	if err != nil {
+		return err
+	}
+	if incomplete {
 		return nil
 	}
 	marker := incompleteMarker{
@@ -475,8 +521,20 @@ func (s *Store) writeIncompleteMarker(runID string) error {
 	return atomicWrite(filepath.Join(s.runDir(runID), incompleteName), raw)
 }
 
+// writeTamperedMarker records the first tamper reason for a run. The sticky
+// guard (check then write) is atomic only under the in-process store mutex:
+// across processes it relies, like writeIndex, on the single-dispatcher
+// architecture — one writer per run at a time, so two detectors never race.
+// Even if a future multi-writer design allowed one, the atomic rename could
+// only replace the marker with another valid reason, never corrupt it; the
+// "first reason wins" audit trail would still be worth re-serializing on the
+// per-key index lock before relying on it.
 func (s *Store) writeTamperedMarker(runID, reason string) error {
-	if s.markerExists(runID, tamperedName) {
+	tampered, err := s.markerExists(runID, tamperedName)
+	if err != nil {
+		return err
+	}
+	if tampered {
 		return nil // Sticky: the first reason is the audit trail.
 	}
 	marker := tamperedMarker{

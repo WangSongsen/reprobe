@@ -27,31 +27,46 @@ func (r *Run) WriteCore(task, evidence, result []byte) error {
 	s := r.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.markerExists(r.runID, incompleteName) {
+	incomplete, err := s.markerExists(r.runID, incompleteName)
+	if err != nil {
+		return err
+	}
+	if incomplete {
 		return fmt.Errorf("%w: run %s marked incomplete", ErrIncomplete, r.runID)
 	}
-	if s.markerExists(r.runID, tamperedName) {
+	tampered, err := s.markerExists(r.runID, tamperedName)
+	if err != nil {
+		return err
+	}
+	if tampered {
 		return fmt.Errorf("%w: run %s", ErrTampered, r.runID)
 	}
-	if s.markerExists(r.runID, probeCompleteName) {
+	probeComplete, err := s.markerExists(r.runID, probeCompleteName)
+	if err != nil {
+		return err
+	}
+	if probeComplete {
 		return fmt.Errorf("%w: run %s", ErrProbeComplete, r.runID)
 	}
 
+	// The underlying parse error is preserved via %v inside a %w wrap so
+	// callers keep errors.Is(ErrInvalidInput) while losing no diagnostic
+	// detail about why the artifact was rejected.
 	taskObj, err := domain.ParseRetestTask(task)
 	if err != nil {
-		return fmt.Errorf("%w: task artifact", ErrInvalidInput)
+		return fmt.Errorf("%w: task artifact: %v", ErrInvalidInput, err)
 	}
 	bundle, err := domain.ParseEvidenceBundle(evidence, r.runID)
 	if err != nil {
-		return fmt.Errorf("%w: evidence artifact", ErrInvalidInput)
+		return fmt.Errorf("%w: evidence artifact: %v", ErrInvalidInput, err)
 	}
 	resultObj, err := domain.ParseRetestResult(result)
 	if err != nil {
-		return fmt.Errorf("%w: result artifact", ErrInvalidInput)
+		return fmt.Errorf("%w: result artifact: %v", ErrInvalidInput, err)
 	}
 	_, normalizedHash, err := domain.NormalizeTask(taskObj)
 	if err != nil {
-		return fmt.Errorf("%w: task artifact", ErrInvalidInput)
+		return fmt.Errorf("%w: task artifact: %v", ErrInvalidInput, err)
 	}
 	if taskObj.TaskID != r.taskID || normalizedHash != r.normalizedTaskHash ||
 		resultObj.KnowledgeVersion != r.knowledgeVersion || resultObj.RunID != r.runID {
@@ -99,13 +114,25 @@ func (r *Run) MarkProbeComplete() error {
 	s := r.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.markerExists(r.runID, incompleteName) {
+	incomplete, err := s.markerExists(r.runID, incompleteName)
+	if err != nil {
+		return err
+	}
+	if incomplete {
 		return fmt.Errorf("%w: run %s marked incomplete", ErrIncomplete, r.runID)
 	}
-	if s.markerExists(r.runID, tamperedName) {
+	tampered, err := s.markerExists(r.runID, tamperedName)
+	if err != nil {
+		return err
+	}
+	if tampered {
 		return fmt.Errorf("%w: run %s", ErrTampered, r.runID)
 	}
-	if s.markerExists(r.runID, probeCompleteName) {
+	probeComplete, err := s.markerExists(r.runID, probeCompleteName)
+	if err != nil {
+		return err
+	}
+	if probeComplete {
 		// Idempotent: an existing marker must re-verify against the key.
 		if err := s.verify(r.runID); err != nil {
 			if errors.Is(err, ErrTampered) {
@@ -140,13 +167,25 @@ func (r *Run) Finalize(opts FinalizeOptions) error {
 	s := r.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.markerExists(r.runID, incompleteName) {
+	incomplete, err := s.markerExists(r.runID, incompleteName)
+	if err != nil {
+		return err
+	}
+	if incomplete {
 		return fmt.Errorf("%w: run %s marked incomplete", ErrIncomplete, r.runID)
 	}
-	if s.markerExists(r.runID, tamperedName) {
+	tampered, err := s.markerExists(r.runID, tamperedName)
+	if err != nil {
+		return err
+	}
+	if tampered {
 		return fmt.Errorf("%w: run %s", ErrTampered, r.runID)
 	}
-	if s.markerExists(r.runID, completionName) {
+	complete, err := s.markerExists(r.runID, completionName)
+	if err != nil {
+		return err
+	}
+	if complete {
 		// Idempotent: a completed run is verified, never rewritten.
 		if err := s.verify(r.runID); err != nil {
 			if errors.Is(err, ErrTampered) {

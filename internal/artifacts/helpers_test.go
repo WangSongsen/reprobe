@@ -56,19 +56,28 @@ func readFixture(t *testing.T, name string) []byte {
 
 func patchedFixture(t *testing.T, name string, patch map[string]any) []byte {
 	t.Helper()
-	raw := readFixture(t, name)
+	out, err := patchFixtureBytes(name, patch)
+	if err != nil {
+		t.Fatalf("patch fixture %s: %v", name, err)
+	}
+	return out
+}
+
+// patchFixtureBytes is the error-returning form of patchedFixture for use
+// inside goroutines, where t.Fatalf is forbidden.
+func patchFixtureBytes(name string, patch map[string]any) ([]byte, error) {
+	raw, err := os.ReadFile(filepath.Join(fixtureDir, name))
+	if err != nil {
+		return nil, err
+	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("unmarshal fixture %s: %v", name, err)
+		return nil, err
 	}
 	for key, value := range patch {
 		doc[key] = value
 	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("marshal fixture %s: %v", name, err)
-	}
-	return out
+	return json.Marshal(doc)
 }
 
 // coreFixtures returns a task/evidence/result triple valid for the given run
@@ -82,10 +91,30 @@ func coreFixtures(t *testing.T, runID string) (task, evidence, result []byte) {
 // so it matches the version of the run's idempotency key.
 func coreFixturesVersioned(t *testing.T, runID, knowledgeVersion string) (task, evidence, result []byte) {
 	t.Helper()
-	task = readFixture(t, "task.json")
-	evidence = patchedFixture(t, "evidence.json", map[string]any{"run_id": runID})
-	result = patchedFixture(t, "result.json", map[string]any{"run_id": runID, "knowledge_version": knowledgeVersion})
+	task, evidence, result, err := coreFixturesVersionedErr(runID, knowledgeVersion)
+	if err != nil {
+		t.Fatalf("core fixtures: %v", err)
+	}
 	return task, evidence, result
+}
+
+// coreFixturesVersionedErr is the error-returning form of
+// coreFixturesVersioned for use inside goroutines: failures must flow through
+// the test's errs channel instead of t.Fatalf.
+func coreFixturesVersionedErr(runID, knowledgeVersion string) (task, evidence, result []byte, err error) {
+	task, err = os.ReadFile(filepath.Join(fixtureDir, "task.json"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	evidence, err = patchFixtureBytes("evidence.json", map[string]any{"run_id": runID})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	result, err = patchFixtureBytes("result.json", map[string]any{"run_id": runID, "knowledge_version": knowledgeVersion})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return task, evidence, result, nil
 }
 
 func advisoryFixture(t *testing.T) []byte {
