@@ -221,12 +221,18 @@ func (r *Run) Finalize(opts FinalizeOptions) error {
 	if err != nil {
 		return err
 	}
+	// Record the advisory from disk, not from the options: an advisory may
+	// have been staged earlier and the marker must reflect what exists.
+	advisoryPresent, err := s.markerExists(r.runID, filepath.Join(stagingDirName, advisoryName))
+	if err != nil {
+		return err
+	}
 	done := completionMarker{
 		SchemaVersion:        "reprobe.completion.v1",
 		RunID:                r.runID,
 		CoreManifestSHA256:   manifestHash,
 		FinalizedAt:          time.Now().UTC().Format(time.RFC3339Nano),
-		AdvisoryPresent:      opts.Advisory != nil,
+		AdvisoryPresent:      advisoryPresent,
 		ReportPresent:        opts.Report != nil,
 		AuditManifestPresent: opts.Audit != nil,
 	}

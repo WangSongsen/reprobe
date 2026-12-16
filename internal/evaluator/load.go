@@ -178,6 +178,10 @@ func values(items ...string) map[string]bool {
 	return result
 }
 
+// KnowledgeVersion returns the version declared by the rule pack. The
+// idempotency key binds runs to it (design §11.3).
+func (r *RuleSet) KnowledgeVersion() string { return r.knowledgeVersion }
+
 // LoadRuleSet validates and compiles a versioned JSON knowledge pack.
 func LoadRuleSet(raw []byte) (*RuleSet, error) {
 	if len(raw) == 0 {
