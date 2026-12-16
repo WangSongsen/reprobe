@@ -265,6 +265,33 @@ describe('performDescribe: digest authentication flow', () => {
     expect(driver.socket.destroyCalls).toBeGreaterThanOrEqual(1);
   });
 
+  it('exposes the consumed Digest challenge realm for evidence fingerprinting', async () => {
+    const driver = makeDriver();
+    let step = 0;
+    driver.socket.onWrite = () => {
+      const chunk = step === 0 ? RESPONSE_401_DIGEST : RESPONSE_200;
+      step += 1;
+      setImmediate(() => driver.socket.send(chunk));
+    };
+
+    const outcome = await performDescribe(TARGET, CREDENTIAL, driver.options);
+
+    expect(outcome.kind).toBe('response');
+    if (outcome.kind !== 'response') return;
+    expect(outcome.challengeRealm).toBe('lab');
+  });
+
+  it('omits challengeRealm when no Digest challenge was consumed', async () => {
+    const driver = makeDriver();
+    respondToNextWrite(driver.socket, RESPONSE_200);
+
+    const outcome = await performDescribe(TARGET, null, driver.options);
+
+    expect(outcome.kind).toBe('response');
+    if (outcome.kind !== 'response') return;
+    expect(outcome.challengeRealm).toBeUndefined();
+  });
+
   it('keeps error messages free of credentials when the challenge is malformed', async () => {
     const driver = makeDriver();
     respondToNextWrite(

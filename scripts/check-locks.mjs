@@ -10,6 +10,8 @@ assert.equal(lock.lockfileVersion, 3);
 assert.equal(manifest.private, true);
 assert.deepEqual(manifest.engines, { node: "24.14.0", npm: "11.12.1" });
 assert.equal(manifest.packageManager, "npm@11.12.1");
+assert.deepEqual(manifest.workspaces, ["octobus/rtsp-evidence"]);
+assert.deepEqual(lock.packages[""].workspaces, ["octobus/rtsp-evidence"]);
 const rootDependencies = {
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
@@ -36,14 +38,28 @@ for (const [group, expected] of Object.entries(rootDependencies)) {
 }
 for (const [name, dep] of Object.entries(lock.packages)) {
   if (!name) continue;
+  if (dep.link === true) {
+    // workspace link entry: resolves to a local workspace path, no tarball integrity
+    assert.equal(dep.resolved, "octobus/rtsp-evidence", `unexpected workspace link ${name}`);
+    continue;
+  }
+  if (!name.startsWith("node_modules/")) {
+    // workspace package entry, keyed by its relative path (no resolved/integrity)
+    assert.equal(name, "octobus/rtsp-evidence", `unexpected workspace package ${name}`);
+    continue;
+  }
   assert.match(dep.resolved, /^https:\/\/registry\.npmjs\.org\/[^?#]+\.tgz$/, name);
   assert.match(dep.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, name);
 }
+const rtspEvidence = lock.packages["octobus/rtsp-evidence"];
+assert.equal(rtspEvidence.name, "octobus-rtsp-evidence");
+assert.equal(rtspEvidence.version, "0.1.0");
+assert.deepEqual(rtspEvidence.engines, { node: ">=24" });
 const sdk = lock.packages["node_modules/@chaitin-ai/octobus-sdk"];
 assert.equal(sdk.license, "LGPL-3.0-only");
 assert.equal(sdk.integrity, "sha512-JKb6eAOh/8Sl0YpK8Gl9sYaKY5vbNl+CUmk6JlzHRY5gXdFqRwinTU59I/TV06gFfvdcyt6YuzZVMgueQfTIug==");
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
-assert.equal(sha256("package-lock.json"), "e493e38bd504b535260b6fa86c78e03e61119c5591204e065b5341abe76e655c");
+assert.equal(sha256("package-lock.json"), "ff80855e8ddb0a00431390889593a74a44c6f7813d0b53c3b79de5e480defab6");
 // Freeze the complete graph before calling Go, including unused modules,
 // tool paths and any directives that could redirect code generation.
 assert.equal(sha256("go.mod"), "38b177a28eb59bd9c8a734e6b913c87c859d1ea0c3f63da9feb3747c9d03e5e0", "go.mod integrity mismatch");

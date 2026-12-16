@@ -85,6 +85,11 @@ export type DescribeOutcome =
       readonly body: Buffer;
       readonly latencyMs: number;
       readonly requestsSent: number;
+      // Present when a Digest challenge was consumed on this attempt (an
+      // authenticated resend ran). The probe fingerprints this realm for
+      // cross-attempt comparability; it is absent for anonymous requests
+      // and for responses that never triggered an authenticated resend.
+      readonly challengeRealm?: string;
     }
   | {
       readonly kind: 'unsupported_auth';
@@ -160,7 +165,7 @@ export async function performDescribe(
         });
         const second = await performRoundTrip(socket, send(2, authorization), options.roundTripTimeoutMs);
         requestsSent += 1;
-        return toResponseOutcome(second, now, startedAt, requestsSent);
+        return toResponseOutcome(second, now, startedAt, requestsSent, decision.challenge.realm);
       }
       if (decision.kind === 'unsupported') {
         // Basic-only (or other unsupported scheme): never send credentials.
@@ -199,6 +204,7 @@ function toResponseOutcome(
   now: () => number,
   startedAt: number,
   requestsSent: number,
+  challengeRealm?: string,
 ): DescribeOutcome {
   return {
     kind: 'response',
@@ -207,6 +213,7 @@ function toResponseOutcome(
     body: response.body,
     latencyMs: Math.max(0, now() - startedAt),
     requestsSent,
+    ...(challengeRealm === undefined ? {} : { challengeRealm }),
   };
 }
 

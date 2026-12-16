@@ -7,6 +7,9 @@
     "npm": "11.12.1"
   },
   "packageManager": "npm@11.12.1",
+  "workspaces": [
+    "octobus/rtsp-evidence"
+  ],
   "scripts": {
     "test": "vitest run --passWithNoTests --exclude '**/.superpowers/**' --exclude '**/.reprobe/**'"
   },
