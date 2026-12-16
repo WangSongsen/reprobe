@@ -57,4 +57,22 @@ printf '\nreplace google.golang.org/protobuf => ./untrusted\n' >> go.mod
 reject_before_generators 'tool module replacement' 'go.mod integrity mismatch'
 sed 's@cmd/protoc-gen-go$@cmd/other@' "$root/go.mod" > go.mod
 reject_before_generators 'unexpected tool path' 'go.mod integrity mismatch'
+sed 's@connectrpc.com/connect/v2 v2.0.1@connectrpc.com/connect v1.21.1@' "$root/go.mod" > go.mod
+reject_before_generators 'Connect Go v1 module' 'go.mod integrity mismatch'
+sed 's@connectrpc.com/connect/v2/cmd/@connectrpc.com/connect/cmd/@' "$root/go.mod" > go.mod
+reject_before_generators 'Connect Go v1 tool path' 'go.mod integrity mismatch'
+cp "$root/go.mod" .
+
+for package in @connectrpc/connect @connectrpc/connect-node; do
+    node --input-type=module - "$package" <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+for (const path of ["package.json", "package-lock.json"]) {
+  const json = JSON.parse(readFileSync(path, "utf8"));
+  (json.packages?.[""] ?? json).dependencies[process.argv[2]] = "2.4.1";
+  writeFileSync(path, JSON.stringify(json, null, 2) + "\n");
+}
+JS
+    reject_before_generators "direct $package dependency" 'unexpected root dependencies'
+    cp "$root/package.json" "$root/package-lock.json" .
+done
 exit "$failed"

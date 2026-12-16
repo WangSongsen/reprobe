@@ -63,19 +63,23 @@ module and `node_modules/.bin/protoc-gen-es`. Buf needs no remote plugins.
 
 | Module | Version | Minimum Go | License |
 | --- | --- | --- | --- |
-| [Connect and its generator](https://github.com/connectrpc/connect-go/blob/v1.21.1/go.mod) | v1.21.1 | 1.26.0 | Apache-2.0 |
+| [Connect Go v2 and its generator](https://github.com/connectrpc/connect-go/blob/v2.0.1/go.mod) | [v2.0.1](https://github.com/connectrpc/connect-go/releases/tag/v2.0.1) | 1.26.0 | Apache-2.0 |
 | [Protobuf and its generator](https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/go.mod) | v1.36.12 | 1.23 | BSD-3-Clause |
 | [Cobra](https://github.com/spf13/cobra/blob/v1.10.2/go.mod) | v1.10.2 | 1.15 | Apache-2.0 |
 | [JSON Schema](https://github.com/santhosh-tekuri/jsonschema/blob/v6.0.3/go.mod) | v6.0.3 | 1.21 | Apache-2.0 |
+
+The Connect module is `connectrpc.com/connect/v2`. Its local tool is
+`connectrpc.com/connect/v2/cmd/protoc-gen-connect-go`. The downloaded
+module and manifest match the [Go checksum database](https://sum.golang.org/lookup/connectrpc.com/connect/v2@v2.0.1).
 
 npm metadata checked from 01:35:06 to 01:39:48. [package-lock.json](../../package-lock.json)
 records the registry URL, exact resolution and SHA-512 integrity per tarball.
 The locked direct dependencies include [Protobuf-ES](https://github.com/bufbuild/protobuf-es)
 and its local generator 2.17.0 (runtime Apache-2.0 AND BSD-3-Clause,
-generator Apache-2.0, Node >=22), [Connect-ES](https://github.com/connectrpc/connect-es)
-and its Node adapter 2.4.1 (Apache-2.0, Node >=22), TypeScript 6.0.3
+generator Apache-2.0, Node >=22), TypeScript 6.0.3
 (Apache-2.0), Node types 24.10.1 (MIT) and Vitest 5.1.2 (MIT, Node
-^22.12.0, ^24.0.0 or >=26). The lock hash makes updates explicit.
+^22.12.0, ^24.0.0 or >=26). TypeScript generation covers Protobuf-ES
+messages and types only. The lock hash makes updates explicit.
 
 ## OctoBus license and distribution
 

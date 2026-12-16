@@ -40,7 +40,7 @@ go mod verify
 # Download can update module files. Reject changes before running tools.
 "$node_bin" scripts/check-locks.mjs
 [[ $(go tool protoc-gen-go --version) == 'protoc-gen-go v1.36.12' ]] || fail 'protoc-gen-go mismatch'
-[[ $(go tool protoc-gen-connect-go --version) == '1.21.1' ]] || fail 'protoc-gen-connect-go mismatch'
+[[ $(go tool protoc-gen-connect-go --version) == '2.0.1' ]] || fail 'protoc-gen-connect-go mismatch'
 printf 'BLOCKED: Tasks 11 and 12 require verified linux/arm64 digests for MediaMTX and OctoBus. No image may be used.\n' >&2
 case ${1:-} in
     --require-images) exit 1 ;;
