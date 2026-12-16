@@ -1,0 +1,51 @@
+{
+  "schema_version": "reprobe.evidence.v1",
+  "evidence_id": "bundle-01",
+  "run_id": "run-01",
+  "fingerprint_key_id": "v1",
+  "target_fingerprint": "hmac-sha256:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "probe": {
+    "protocol": "rtsp",
+    "method": "DESCRIBE",
+    "timeout_ms": 3000,
+    "credential_groups": 3,
+    "max_network_round_trips": 6
+  },
+  "attempts": [
+    {
+      "id": "ev-a",
+      "kind": "anonymous",
+      "outcome": "rejected",
+      "rtsp_status": 401,
+      "auth_scheme": "digest",
+      "realm_fingerprint": "hmac-sha256:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sdp_valid": null,
+      "error_class": null,
+      "latency_ms": 12
+    },
+    {
+      "id": "ev-h",
+      "kind": "historical_credential",
+      "outcome": "accepted",
+      "rtsp_status": 200,
+      "auth_scheme": "digest",
+      "realm_fingerprint": "hmac-sha256:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sdp_valid": true,
+      "error_class": null,
+      "latency_ms": 18
+    },
+    {
+      "id": "ev-n",
+      "kind": "negative_control",
+      "outcome": "rejected",
+      "rtsp_status": 401,
+      "auth_scheme": "digest",
+      "realm_fingerprint": "hmac-sha256:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sdp_valid": null,
+      "error_class": null,
+      "latency_ms": 15
+    }
+  ],
+  "collector_version": "1.0.0",
+  "collected_at": "2026-12-15T08:00:01Z"
+}
