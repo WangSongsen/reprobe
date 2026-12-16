@@ -124,7 +124,53 @@ function classifyIpv6(ip: string): AddressClass {
   if (normalized.startsWith('fe80:')) return 'link_local';
   if (normalized.startsWith('ff')) return 'multicast';
   if (normalized.startsWith('fc') || normalized.startsWith('fd')) return 'private';
+  // IPv4-mapped (::ffff:0:0/96) and NAT64 well-known (64:ff9b::/96,
+  // RFC 6052) addresses carry an IPv4 address in their low 32 bits; the
+  // dial layer reaches that IPv4 (the kernel for v4-mapped, a NAT64
+  // translator for 64:ff9b), so classify the embedded address instead of
+  // the wrapper — otherwise a rebinding AAAA answer could smuggle a
+  // loopback/private/metadata address past SAF-001 as "public".
+  const embedded = extractEmbeddedIpv4(normalized);
+  if (embedded !== undefined) return classifyIpv4(embedded);
   return 'public';
+}
+
+// Trailing dotted-quad suffix (RFC 4291 section 2.2 point 3).
+const DOTTED_QUAD_RE = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+function dottedQuadToHex(normalized: string): string {
+  const quad = DOTTED_QUAD_RE.exec(normalized);
+  if (!quad) return normalized;
+  const high = (Number(quad[2]) << 8) | Number(quad[3]);
+  const low = (Number(quad[4]) << 8) | Number(quad[5]);
+  return `${quad[1]}${high.toString(16)}:${low.toString(16)}`;
+}
+
+function expandIpv6Groups(normalized: string): readonly string[] | undefined {
+  const halves = normalized.split('::');
+  if (halves.length > 2) return undefined;
+  const left = halves[0] === '' ? [] : (halves[0] as string).split(':');
+  const right =
+    halves.length === 2 && halves[1] !== '' ? (halves[1] as string).split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return undefined;
+  return [...left, ...Array<string>(missing).fill('0'), ...right];
+}
+
+function extractEmbeddedIpv4(normalized: string): string | undefined {
+  const groups = expandIpv6Groups(dottedQuadToHex(normalized));
+  if (groups === undefined) return undefined;
+  const isMapped =
+    groups[5] === 'ffff' && groups.slice(0, 5).every((group) => group === '0');
+  const isNat64 =
+    groups[0] === '64' &&
+    groups[1] === 'ff9b' &&
+    groups.slice(2, 6).every((group) => group === '0');
+  if (!isMapped && !isNat64) return undefined;
+  const high = parseInt(groups[6] as string, 16);
+  const low = parseInt(groups[7] as string, 16);
+  if (!Number.isInteger(high) || !Number.isInteger(low)) return undefined;
+  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +201,10 @@ export function pinAddress(
     const addressClass = classifyAddress(address);
     const allowed =
       addressClass === 'public' ||
-      (addressClass === 'private' && specialHosts.has(host));
+      // special_hosts is a service-name exception (SAF-001: "Docker lab 使用
+      // 显式内部服务名例外"): it never authorizes an IP literal host, even
+      // if a set somehow contains one.
+      (addressClass === 'private' && !isIpLiteral(host) && specialHosts.has(host));
     if (!allowed) {
       // Never echo the resolved IP: only the denied class is reported.
       return {
@@ -263,6 +312,13 @@ function truncateRef(ref: string): string {
   return ref.length <= 64 ? ref : `${ref.slice(0, 61)}...`;
 }
 
+// Ref names are echoed in error paths: replace anything outside the safe
+// charset so error messages cannot be log-injected through a malicious ref
+// (control characters would survive into NDJSON evidence lines).
+export function displayRef(ref: string): string {
+  return /^[A-Za-z0-9._-]+$/.test(ref) ? ref : '<invalid>';
+}
+
 export function authorizeProbe(
   target: TargetTuple,
   scopeId: string,
@@ -273,10 +329,12 @@ export function authorizeProbe(
 ): AuthorizeOutcome {
   // 1. Credential ref syntax, before any lookup.
   if (!isValidCredentialRef(credentialRef)) {
+    // displayRef first: this branch runs before syntax validation, so the
+    // ref may contain control characters that must never reach the logs.
     return {
       ok: false,
       code: 'CREDENTIAL_REF_INVALID',
-      message: `credential ref is invalid or reserved: ${truncateRef(credentialRef)}`,
+      message: `credential ref is invalid or reserved: ${truncateRef(displayRef(credentialRef))}`,
     };
   }
 

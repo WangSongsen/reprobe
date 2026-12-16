@@ -1,4 +1,6 @@
 import {
+  displayRef,
+  isIpLiteral,
   isValidCredentialRef,
   validateHost,
   validatePath,
@@ -113,12 +115,6 @@ function parseTarget(value: unknown, path: string): TargetTuple {
   return Object.freeze({ host, port, path: targetPath });
 }
 
-// Ref names are echoed in error paths: sanitize anything outside the safe
-// charset so error messages cannot be log-injected through a malicious key.
-function displayRef(ref: string): string {
-  return /^[A-Za-z0-9._-]+$/.test(ref) ? ref : '<invalid>';
-}
-
 // ---------------------------------------------------------------------------
 // Field whitelists (strict: every level rejects unknown fields)
 // ---------------------------------------------------------------------------
@@ -162,7 +158,12 @@ function parseSpecialHosts(value: unknown): ReadonlySet<string> {
   const hosts = new Set<string>();
   value.forEach((entry, index) => {
     if (typeof entry !== 'string' || !validateHost(entry)) {
-      fail(`config.special_hosts[${index}]`, 'must be a bare hostname or IP literal');
+      fail(`config.special_hosts[${index}]`, 'must be a hostname');
+    }
+    // SAF-001/design 9.1: the docker lab exception is for internal service
+    // names only, never IP literals.
+    if (isIpLiteral(entry)) {
+      fail(`config.special_hosts[${index}]`, 'must be a hostname (service name), not an IP literal');
     }
     hosts.add(entry);
   });

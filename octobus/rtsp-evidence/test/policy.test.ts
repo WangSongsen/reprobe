@@ -171,6 +171,19 @@ describe('special address classification', () => {
     ['172.31.255.255', 'private'],
     ['192.168.1.1', 'private'],
     ['fd12::1', 'private'],
+    // IPv4-mapped (::ffff:0:0/96): dotted-quad and hex spellings, plus the
+    // fully expanded form.
+    ['::ffff:127.0.0.1', 'loopback'],
+    ['::ffff:7f00:1', 'loopback'],
+    ['0:0:0:0:0:ffff:7f00:1', 'loopback'],
+    ['::ffff:a00:5', 'private'],
+    ['::ffff:169.254.169.254', 'cloud_metadata'],
+    ['::ffff:808:808', 'public'],
+    // NAT64 well-known prefix (64:ff9b::/96, RFC 6052): classify the
+    // embedded IPv4 so a rebinding answer cannot smuggle a special
+    // address through a NAT64 translator.
+    ['64:ff9b::7f00:1', 'loopback'],
+    ['64:ff9b::a00:5', 'private'],
     ['8.8.8.8', 'public'],
     ['2606:4700::1111', 'public'],
     ['not-an-ip', 'invalid'],
@@ -221,6 +234,43 @@ describe('DNS pinning and rebinding defense', () => {
     expect(allowed.ok).toBe(true);
     if (!allowed.ok) throw new Error('expected pin');
     expect(allowed.pinnedIp).toBe('10.0.0.5');
+  });
+
+  it('denies IPv4-mapped loopback addresses without echoing them', () => {
+    const result = pinAddress(['::ffff:7f00:1'], 'rtsp-weak', new Set());
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected denial');
+    expect(result.code).toBe('ADDRESS_DENIED');
+    expect(result.message).not.toContain('7f00');
+    expect(result.message).not.toContain('::ffff');
+  });
+
+  it('denies NAT64-translated loopback addresses (64:ff9b::/96)', () => {
+    const result = pinAddress(['64:ff9b::7f00:1'], 'rtsp-weak', new Set());
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected denial');
+    expect(result.code).toBe('ADDRESS_DENIED');
+  });
+
+  it('denies rebinding answers mixing public and IPv4-mapped special addresses', () => {
+    const result = pinAddress(
+      ['203.0.113.7', '::ffff:169.254.169.254'],
+      'rtsp-weak',
+      new Set(),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected denial');
+    expect(result.code).toBe('ADDRESS_DENIED');
+  });
+
+  it('does not apply the special host exception to IP literal hosts', () => {
+    // special_hosts is a service-name exception (design 9.1/SAF-001):
+    // even if a set somehow contains an IP literal, it must never
+    // authorize one.
+    const result = pinAddress(['10.0.0.5'], '10.0.0.5', new Set(['10.0.0.5']));
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected denial');
+    expect(result.code).toBe('ADDRESS_DENIED');
   });
 
   it('denies empty resolution results', () => {
@@ -345,6 +395,21 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     }
   });
 
+  it.each(['bad\nref', 'bad\rref', 'bad\x00ref', 'bad\x1fref'])(
+    'strips control characters from the invalid-ref denial message (%s)',
+    (ref) => {
+      const { deps, credentials, dns, dial } = makeDeps();
+      const outcome = expectDenied(
+        authorizeProbe(TARGET, 'docker-lab', ref, ALLOWLIST, new Set(), deps),
+        'CREDENTIAL_REF_INVALID',
+      );
+      expect(outcome.message).not.toMatch(/[\u0000-\u001f\u007f]/);
+      expect(dial).not.toHaveBeenCalled();
+      expect(dns).not.toHaveBeenCalled();
+      expect(credentials.getCalls).toHaveLength(0);
+    },
+  );
+
   it('denies an unknown ref without echoing the available ref list', () => {
     const { deps, credentials, dns, dial } = makeDeps();
     const outcome = expectDenied(
@@ -454,6 +519,19 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     const { deps, dns, dial } = makeDeps({
       dns: ['203.0.113.7', '169.254.169.254'],
     });
+    const outcome = expectDenied(
+      authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
+      'ADDRESS_DENIED',
+    );
+    expect(dns).toHaveBeenCalledTimes(1);
+    expect(dial).not.toHaveBeenCalled();
+    assertNoSecrets(JSON.stringify(outcome));
+  });
+
+  it('denies IPv4-mapped special DNS answers with zero dials', () => {
+    // A rebinding-style AAAA answer in IPv4-mapped spelling: the kernel
+    // dials the embedded IPv4 via v4-mapped semantics.
+    const { deps, dns, dial } = makeDeps({ dns: ['::ffff:7f00:1'] });
     const outcome = expectDenied(
       authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
       'ADDRESS_DENIED',

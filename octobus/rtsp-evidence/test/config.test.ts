@@ -254,6 +254,13 @@ describe('field-level validation', () => {
     const config2 = { ...clone(VALID_CONFIG), special_hosts: 'rtsp-weak' };
     expectLoadError(config2, VALID_SECRET, /config\.special_hosts must be an array/);
   });
+
+  it('rejects IP literals in special_hosts (service names only)', () => {
+    for (const host of ['10.0.0.5', '127.0.0.1', '::1', 'fe80::1']) {
+      const config = { ...clone(VALID_CONFIG), special_hosts: [host] };
+      expectLoadError(config, VALID_SECRET, /config\.special_hosts\[0\]/);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
