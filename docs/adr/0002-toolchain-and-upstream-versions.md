@@ -7,13 +7,13 @@ They do not require installing extra Go versions to run prebuilt binaries.
 
 ## Reproduce the local gate
 
-Use the exact binaries below on PATH. Install npm 11.12.1 separately because
-the Node archive bundles npm 11.9.0. Place the two unextracted archives
-from the scheduler and MediaMTX sections in the ignored directory shown
-below. Both scripts check the upstream archive before using it.
+Put the exact Go, Node, Buf and Gitleaks binaries below on PATH. Save
+these three upstream archives without extracting them. npm runs from a
+verified private extraction with the pinned Node executable.
 
 ```sh
 mkdir -p .reprobe
+curl -fLsS https://registry.npmjs.org/npm/-/npm-11.12.1.tgz -o .reprobe/npm-11.12.1.tgz
 curl -fLsS https://codeload.github.com/chaitin/agent-compose/tar.gz/refs/tags/v2612.4.0 -o .reprobe/agent-compose-v2612.4.0.tgz
 curl -fLsS https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_linux_arm64.tar.gz -o .reprobe/mediamtx_v1.22.1_linux_arm64.tar.gz
 export GOTOOLCHAIN=local GOWORK=off
@@ -21,10 +21,19 @@ make test
 ```
 
 The first run needs the Go module proxy and npm registry. Override archive
-locations with `AGENT_COMPOSE_ARCHIVE` and `MEDIAMTX_ARCHIVE`. The local
-gate checks executable bytes, reported versions, installed Go tools, Go
-module declarations, the npm lock and the SDK decision. It also reports
-the unresolved OCI gate. `make check-images` must fail until verified
+locations with `NPM_ARCHIVE`, `AGENT_COMPOSE_ARCHIVE` and `MEDIAMTX_ARCHIVE`.
+The gate checks executable bytes, the npm lock and the SDK decision.
+At 01:54:01 the registry tarball matched the npm SHA-512 below. The
+`--install` path invokes `ci --ignore-scripts` through the same verified
+CLI as the version check. PATH npm is never used.
+
+The gate checks full SHA-256 hashes of go.mod and go.sum before the first
+Go invocation. It validates the module, requirements, allowed tool paths
+and absence of replacements, downloads the full module graph, verifies
+its cache and rechecks the files before invoking either generator.
+Any module or npm lock update needs a fresh review of the corresponding
+hash in `scripts/check-locks.mjs`. The gate also reports the unresolved
+OCI checks. `make check-images` must fail until verified
 platform digests replace the block. Do not run or pull images by tag.
 
 ## Host releases
