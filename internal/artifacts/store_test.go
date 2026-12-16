@@ -305,27 +305,41 @@ func TestFinalizeRequiresProbeComplete(t *testing.T) {
 	}
 }
 
+// TestConcurrentBeginSameKeySingleCurrentRun races independent Store instances
+// (separate in-process mutexes) on one idempotency key, so the in-process mutex
+// cannot hide cross-instance races: the exclusive index creation and the
+// per-key replacement lock are the linearization points. Exactly one run may
+// stay current; the index must account for every created run and every other
+// run must be marked incomplete.
 func TestConcurrentBeginSameKeySingleCurrentRun(t *testing.T) {
-	store, _ := openStore(t)
-	const workers = 8
+	root := t.TempDir()
+	const workers = 16
+	stores := make([]*Store, workers)
+	for i := range stores {
+		store, err := Open(root, testKey())
+		if err != nil {
+			t.Fatalf("Open store %d: %v", i, err)
+		}
+		stores[i] = store
+	}
 	ids := make(chan string, workers)
 	errs := make(chan error, workers)
 	var wg sync.WaitGroup
-	for range workers {
+	for i := range workers {
 		wg.Add(1)
-		go func() {
+		go func(i int) {
 			defer wg.Done()
-			run, action, err := store.Begin(testTaskID, testHash, testVersion)
+			run, action, err := stores[i].Begin(testTaskID, testHash, testVersion)
 			if err != nil {
-				errs <- err
+				errs <- fmt.Errorf("store %d: %w", i, err)
 				return
 			}
 			if action != ActionProbe {
-				errs <- fmt.Errorf("action = %v, want ActionProbe", action)
+				errs <- fmt.Errorf("store %d: action = %v, want ActionProbe", i, action)
 				return
 			}
 			ids <- run.ID()
-		}()
+		}(i)
 	}
 	wg.Wait()
 	close(ids)
@@ -340,14 +354,19 @@ func TestConcurrentBeginSameKeySingleCurrentRun(t *testing.T) {
 	if len(seen) != workers {
 		t.Fatalf("got %d distinct run ids, want %d", len(seen), workers)
 	}
-	// Exactly one current run: index points at it; every other run dir is marked incomplete.
-	index := mustReadIndex(t, store)
+	// Exactly one current run: the index points at it and accounts for every
+	// created run (a missing entry means a lost update dropped the run).
+	index := mustReadIndex(t, stores[0])
 	if !seen[index.CurrentRunID] {
 		t.Fatalf("index current run %q not among created runs", index.CurrentRunID)
 	}
-	root := store.root
-	incompleteCount := 0
 	for id := range seen {
+		if !containsRun(index.Runs, id) {
+			t.Fatalf("created run %s missing from index.Runs (lost update): %v", id, index.Runs)
+		}
+	}
+	incompleteCount := 0
+	for _, id := range index.Runs {
 		if _, err := os.Stat(filepath.Join(root, "runs", id)); err != nil {
 			t.Fatalf("run dir %s missing: %v", id, err)
 		}
@@ -362,6 +381,15 @@ func TestConcurrentBeginSameKeySingleCurrentRun(t *testing.T) {
 	if incompleteCount != workers-1 {
 		t.Fatalf("incomplete markers = %d, want %d", incompleteCount, workers-1)
 	}
+}
+
+func containsRun(runs []string, id string) bool {
+	for _, run := range runs {
+		if run == id {
+			return true
+		}
+	}
+	return false
 }
 
 func TestConcurrentFullRunsDistinctKeys(t *testing.T) {

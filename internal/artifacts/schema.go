@@ -36,6 +36,11 @@ const (
 	tamperMarkerSchema       = "marker_schema_or_fingerprint_invalid"
 	tamperCompletionMismatch = "completion_mismatch"
 	tamperUnknownFile        = "unknown_file_in_run_dir"
+	tamperCoreDirMissing     = "core_dir_missing"
+	tamperStagingDirMissing  = "advisory_staging_dir_missing"
+	// The core manifest vanished under a probe-complete marker: the probe
+	// reached the marker, so the torn manifest is tampering, not a crash.
+	tamperCoreManifestMissing = "core_manifest_missing_with_probe_complete"
 )
 
 type coreManifest struct {
@@ -196,6 +201,12 @@ func (s *Store) checkDirEntries(dir string) error {
 		}
 	}
 	stagingEntries, err := os.ReadDir(filepath.Join(dir, stagingDirName))
+	if errors.Is(err, os.ErrNotExist) {
+		// The run dir exists but its staging subdir is gone: the run reached
+		// probe-complete with a created staging dir, so a missing one is a
+		// deletion, the same tamper class as a byte flip (NFR-010).
+		return verifyErr(ErrTampered, tamperStagingDirMissing)
+	}
 	if err != nil {
 		return err
 	}

@@ -148,6 +148,92 @@ func TestTamperedStickyEvenAfterRestore(t *testing.T) {
 	}
 }
 
+// NFR-010 directionality: deleting the whole core/ directory is the same
+// integrity violation class as flipping a byte. Verify must fail closed with
+// ErrTampered and the sticky marker must survive a full restore.
+func TestDeleteCoreDirTamperedSticky(t *testing.T) {
+	store, root := openStore(t)
+	_, runID := fullRun(t, store)
+	coreDir := filepath.Join(root, "runs", runID, "core")
+	original := map[string][]byte{}
+	for _, name := range []string{"task.json", "evidence.json", "result.json"} {
+		original[name] = mustRead(t, filepath.Join(coreDir, name))
+	}
+	if err := os.RemoveAll(coreDir); err != nil {
+		t.Fatalf("remove core dir: %v", err)
+	}
+
+	err := store.Verify(runID)
+	assertTampered(t, err, "Verify after core/ deletion")
+	var marker tamperedMarker
+	if err := decodeStrict(mustRead(t, filepath.Join(root, "runs", runID, "tampered.json")), &marker); err != nil {
+		t.Fatalf("parse tampered marker: %v", err)
+	}
+	if marker.Reason != "core_dir_missing" {
+		t.Fatalf("tamper reason = %q, want %q", marker.Reason, "core_dir_missing")
+	}
+
+	// Restore byte-identical content: the marker is sticky, no automatic path
+	// may clear it.
+	if err := os.MkdirAll(coreDir, 0o700); err != nil {
+		t.Fatalf("recreate core dir: %v", err)
+	}
+	for name, raw := range original {
+		if err := os.WriteFile(filepath.Join(coreDir, name), raw, 0o600); err != nil {
+			t.Fatalf("restore %s: %v", name, err)
+		}
+	}
+	assertTampered(t, store.Verify(runID), "Verify after restore")
+	if _, _, err := store.Begin(testTaskID, testHash, testVersion); !errors.Is(err, ErrTampered) {
+		t.Fatalf("Begin after restore: err = %v, want ErrTampered", err)
+	}
+}
+
+// Deleting advisory-staging/ under a probe-complete run is tampered too: the
+// directory is part of the run skeleton, so its loss can never be repaired
+// silently. Same sticky semantics as the core/ case.
+func TestDeleteStagingDirTamperedSticky(t *testing.T) {
+	store, root := openStore(t)
+	_, runID := probeRun(t, store)
+	stagingDir := filepath.Join(root, "runs", runID, "advisory-staging")
+	if err := os.RemoveAll(stagingDir); err != nil {
+		t.Fatalf("remove staging dir: %v", err)
+	}
+
+	err := store.Verify(runID)
+	assertTampered(t, err, "Verify after staging deletion")
+	var marker tamperedMarker
+	if err := decodeStrict(mustRead(t, filepath.Join(root, "runs", runID, "tampered.json")), &marker); err != nil {
+		t.Fatalf("parse tampered marker: %v", err)
+	}
+	if marker.Reason != "advisory_staging_dir_missing" {
+		t.Fatalf("tamper reason = %q, want %q", marker.Reason, "advisory_staging_dir_missing")
+	}
+	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+		t.Fatalf("restore staging dir: %v", err)
+	}
+	assertTampered(t, store.Verify(runID), "Verify after restore")
+}
+
+// A run whose core manifest vanished under a probe-complete marker is
+// tampered, and the audit reason must describe the actual violation (manifest
+// missing with the marker present) rather than the inverse.
+func TestMissingManifestWithProbeCompleteAuditsAccurately(t *testing.T) {
+	store, root := openStore(t)
+	_, runID := probeRun(t, store)
+	if err := os.Remove(filepath.Join(root, "runs", runID, "core-manifest.json")); err != nil {
+		t.Fatalf("remove manifest: %v", err)
+	}
+	assertTampered(t, store.Verify(runID), "Verify with missing manifest")
+	var marker tamperedMarker
+	if err := decodeStrict(mustRead(t, filepath.Join(root, "runs", runID, "tampered.json")), &marker); err != nil {
+		t.Fatalf("parse tampered marker: %v", err)
+	}
+	if marker.Reason != "core_manifest_missing_with_probe_complete" {
+		t.Fatalf("tamper reason = %q, want %q", marker.Reason, "core_manifest_missing_with_probe_complete")
+	}
+}
+
 // Only a forced new run may proceed after tampering; the old run and an audit
 // record with the reason must be preserved.
 func TestForceNewRunAfterTamperPreservesOldAndAudits(t *testing.T) {
