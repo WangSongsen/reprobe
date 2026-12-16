@@ -24,6 +24,10 @@ if ! origin=$(git remote get-url --all origin) || [[ "$origin" != "$expected_ori
     fail "origin must be $expected_origin"
 fi
 
+if ! push_origin=$(git remote get-url --push --all origin) || [[ "$push_origin" != "$expected_origin" ]]; then
+    fail "origin push URL must be $expected_origin"
+fi
+
 if ! branch=$(git branch --show-current) || [[ "$branch" != "$expected_branch" ]]; then
     fail "current branch must be $expected_branch"
 fi
@@ -60,8 +64,10 @@ ignored_paths=(
     .secrets/credentials.json
 )
 for path in "${ignored_paths[@]}"; do
-    if ! git -c core.excludesFile=/dev/null check-ignore -q -- "$path"; then
-        fail "path must be ignored: $path"
+    # Verbose output includes negated rules, which start with ! after the line number.
+    if ! ignore_match=$(git check-ignore --verbose --no-index -- "$path") ||
+        [[ ! "$ignore_match" =~ ^\.gitignore:[0-9]+:[^!] ]]; then
+        fail "path must be ignored by the root .gitignore: $path"
     fi
 done
 
