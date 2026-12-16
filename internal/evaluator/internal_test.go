@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 )
 
 func TestEvaluateFailsClosed(t *testing.T) {
-	valid := evidenceForGolden(t, readGoldens(t)[0])
+	valid := evidenceForGolden(t, goldenByName(t, "anonymous access is unauthorized"))
 	for _, tc := range []struct {
 		name  string
 		rules *RuleSet
@@ -129,8 +130,8 @@ func TestSemanticRuleLoaderHelpers(t *testing.T) {
 
 func TestUnusableAndFactValidation(t *testing.T) {
 	valid := []unusableFieldWire{
-		{Path: "attempt.*.latency_ms", Reason: "telemetry"},
-		{Path: "network.ttl", Reason: "weak signal"},
+		{Path: unusableLatencyPath, Reason: "telemetry"},
+		{Path: unusableNetworkTTLPath, Reason: "weak signal"},
 	}
 	loaded, err := loadUnusable(valid)
 	if err != nil {
@@ -139,19 +140,19 @@ func TestUnusableAndFactValidation(t *testing.T) {
 	if _, err := validateFactPath("attempt.anonymous.outcome", loaded); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"attempt.anonymous.latency_ms", "network.ttl", "attempt.anonymous.unknown"} {
+	for _, path := range []string{"attempt.anonymous.latency_ms", unusableNetworkTTLPath, "attempt.anonymous.unknown"} {
 		if _, err := validateFactPath(path, loaded); err == nil {
 			t.Fatalf("accepted unusable/unknown path %q", path)
 		}
 	}
 	for _, items := range [][]unusableFieldWire{
 		nil,
-		{{Path: "attempt.*.latency_ms", Reason: "telemetry"}},
-		{{Path: "attempt.*.latency_ms", Reason: "telemetry"}, {Path: "attempt.*.latency_ms", Reason: "duplicate"}, {Path: "network.ttl", Reason: "weak"}},
-		{{Path: " ", Reason: "bad"}, {Path: "attempt.*.latency_ms", Reason: "telemetry"}, {Path: "network.ttl", Reason: "weak"}},
-		{{Path: "attempt.*.latency_ms", Reason: " "}, {Path: "network.ttl", Reason: "weak"}},
-		{{Path: strings.Repeat("x", 129), Reason: "bad"}, {Path: "attempt.*.latency_ms", Reason: "telemetry"}, {Path: "network.ttl", Reason: "weak"}},
-		{{Path: "attempt.*.latency_ms", Reason: strings.Repeat("x", 513)}, {Path: "network.ttl", Reason: "weak"}},
+		{{Path: unusableLatencyPath, Reason: "telemetry"}},
+		{{Path: unusableLatencyPath, Reason: "telemetry"}, {Path: unusableLatencyPath, Reason: "duplicate"}, {Path: unusableNetworkTTLPath, Reason: "weak"}},
+		{{Path: " ", Reason: "bad"}, {Path: unusableLatencyPath, Reason: "telemetry"}, {Path: unusableNetworkTTLPath, Reason: "weak"}},
+		{{Path: unusableLatencyPath, Reason: " "}, {Path: unusableNetworkTTLPath, Reason: "weak"}},
+		{{Path: strings.Repeat("x", 129), Reason: "bad"}, {Path: unusableLatencyPath, Reason: "telemetry"}, {Path: unusableNetworkTTLPath, Reason: "weak"}},
+		{{Path: unusableLatencyPath, Reason: strings.Repeat("x", 513)}, {Path: unusableNetworkTTLPath, Reason: "weak"}},
 	} {
 		if _, err := loadUnusable(items); err == nil {
 			t.Fatalf("loadUnusable(%#v) error = nil", items)
@@ -221,15 +222,15 @@ func TestSmallValidationHelpers(t *testing.T) {
 	if !nonemptyStrings([]string{"x"}) || nonemptyStrings(nil) || nonemptyStrings([]string{" "}) || nonemptyStrings([]string{strings.Repeat("x", 513)}) {
 		t.Fatal("nonemptyStrings() contract broken")
 	}
-	if !wildcardMatch("attempt.*.latency_ms", "attempt.anonymous.latency_ms") || wildcardMatch("plain", "plain") || wildcardMatch("a*b*c", "axbyc") {
+	if !wildcardMatch(unusableLatencyPath, "attempt.anonymous.latency_ms") || wildcardMatch("plain", "plain") || wildcardMatch("a*b*c", "axbyc") {
 		t.Fatal("wildcardMatch() contract broken")
 	}
 }
 
 func TestParseConditionValidation(t *testing.T) {
 	unusable, err := loadUnusable([]unusableFieldWire{
-		{Path: "attempt.*.latency_ms", Reason: "telemetry"},
-		{Path: "network.ttl", Reason: "weak"},
+		{Path: unusableLatencyPath, Reason: "telemetry"},
+		{Path: unusableNetworkTTLPath, Reason: "weak"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -276,8 +277,8 @@ func TestParseConditionValidation(t *testing.T) {
 
 func TestLoadRuleSemanticValidation(t *testing.T) {
 	unusable := []unusableFieldWire{
-		{Path: "attempt.*.latency_ms", Reason: "telemetry"},
-		{Path: "network.ttl", Reason: "weak"},
+		{Path: unusableLatencyPath, Reason: "telemetry"},
+		{Path: unusableNetworkTTLPath, Reason: "weak"},
 	}
 	base := func() ruleWire {
 		return ruleWire{
@@ -331,6 +332,35 @@ func TestLoadRuleSemanticValidation(t *testing.T) {
 				t.Fatal("loadRule() error = nil")
 			}
 		})
+	}
+}
+
+// TestInvalidRuleSetErrorsKeepSentinelAndReason proves every rejection both
+// wraps errInvalidRuleSet (errors.Is compatible) and names the offending input.
+func TestInvalidRuleSetErrorsKeepSentinelAndReason(t *testing.T) {
+	base := decodeRuleDocument(t, readFixture(t, "knowledge", "rules.json"))
+	doc := cloneDocument(t, base)
+	ruleAt(doc, 1)["sequence"] = ruleAt(doc, 0)["sequence"]
+	if _, err := LoadRuleSet(encodeDocument(t, doc)); err == nil {
+		t.Fatal("duplicate sequence accepted")
+	} else {
+		if !errors.Is(err, errInvalidRuleSet) {
+			t.Fatalf("error %q does not wrap errInvalidRuleSet", err)
+		}
+		if !strings.Contains(err.Error(), "duplicate sequence") {
+			t.Fatalf("error %q lacks duplicate-sequence context", err)
+		}
+	}
+
+	if _, err := parseCondition(json.RawMessage(`{"unknown":true}`), nil); err == nil {
+		t.Fatal("unknown operator accepted")
+	} else {
+		if !errors.Is(err, errInvalidRuleSet) {
+			t.Fatalf("error %q does not wrap errInvalidRuleSet", err)
+		}
+		if !strings.Contains(err.Error(), `unknown operator "unknown"`) {
+			t.Fatalf("error %q lacks unknown-operator context", err)
+		}
 	}
 }
 

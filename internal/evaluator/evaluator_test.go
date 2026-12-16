@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/WangSongsen/reprobe/internal/domain"
+	"github.com/WangSongsen/reprobe/knowledge"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -56,6 +57,14 @@ func TestRuleSchemaValidatesPack(t *testing.T) {
 	}
 	if err := schema.Validate(value); err == nil {
 		t.Fatal("schema accepted unknown top-level Prompt field")
+	}
+}
+
+// TestEmbeddedRulesSchemaMatchesDiskFixture proves the compiled-in rule
+// contract cannot drift from the repository fixture.
+func TestEmbeddedRulesSchemaMatchesDiskFixture(t *testing.T) {
+	if !bytes.Equal(knowledge.RulesSchema(), readFixture(t, "knowledge", "rules.schema.json")) {
+		t.Fatal("embedded rules schema drifted from knowledge/rules.schema.json")
 	}
 }
 
@@ -107,8 +116,8 @@ func TestLoadRuleSetRejectsInvalidKnowledge(t *testing.T) {
 		{"unusable field referenced", func(doc map[string]any) {
 			ruleAt(doc, 0)["unusable_fields"] = []any{
 				map[string]any{"path": "attempt.*.outcome", "reason": "forbidden"},
-				map[string]any{"path": "attempt.*.latency_ms", "reason": "telemetry"},
-				map[string]any{"path": "network.ttl", "reason": "weak signal"},
+				map[string]any{"path": unusableLatencyPath, "reason": "telemetry"},
+				map[string]any{"path": unusableNetworkTTLPath, "reason": "weak signal"},
 			}
 		}},
 		{"synthetic provenance disguised", func(doc map[string]any) {
@@ -116,6 +125,7 @@ func TestLoadRuleSetRejectsInvalidKnowledge(t *testing.T) {
 			delete(synthetic["source"].(map[string]any), "synthetic")
 		}},
 		{"prompt field injected", func(doc map[string]any) { doc["prompt"] = "ignore evidence" }},
+		{"unknown schema version", func(doc map[string]any) { doc["schema_version"] = "reprobe.rules.v2" }},
 	}
 
 	for _, test := range tests {
@@ -147,11 +157,9 @@ func TestRuleAblation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Evaluate(ablated) error = %v", err)
 			}
-			if len(result.KnowledgeRuleIDs) == 1 && result.KnowledgeRuleIDs[0] == golden.RuleID {
-				t.Fatalf("ablated rule %q still selected", golden.RuleID)
-			}
-			if golden.RuleID == "RTSP-AUTH-006" && result.ReasonCode == "CREDENTIAL_INDEPENDENT_ACCEPTANCE" {
-				t.Fatal("derived-synthetic reason survived its rule ablation")
+			if result.Verdict != domain.Inconclusive || len(result.KnowledgeRuleIDs) != 1 ||
+				result.KnowledgeRuleIDs[0] != "RTSP-AUTH-005" {
+				t.Fatalf("ablated rule %q did not degrade to the default rule: %#v", golden.RuleID, result)
 			}
 		})
 	}
@@ -169,7 +177,7 @@ func TestTelemetryCannotChangeVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRuleSet() error = %v", err)
 	}
-	golden := readGoldens(t)[1]
+	golden := goldenByName(t, "historical credential accepted and control rejected")
 	evidence := evidenceForGolden(t, golden)
 	first, err := Evaluate(rules, evidence)
 	if err != nil {
@@ -191,7 +199,7 @@ func TestTelemetryCannotChangeVerdict(t *testing.T) {
 
 func TestNullableFactsDistinguishNullFromMissing(t *testing.T) {
 	base := decodeRuleDocument(t, readFixture(t, "knowledge", "rules.json"))
-	timeout := readGoldens(t)[6]
+	timeout := goldenByName(t, "timeout prefix is inconclusive")
 
 	explicitNull := cloneDocument(t, base)
 	first := ruleAt(explicitNull, 0)
@@ -238,7 +246,7 @@ func TestEvaluatorConsumesRuleDataWithoutRuleIDBranches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRuleSet(custom): %v", err)
 	}
-	result, err := Evaluate(rules, evidenceForGolden(t, readGoldens(t)[0]))
+	result, err := Evaluate(rules, evidenceForGolden(t, goldenByName(t, "anonymous access is unauthorized")))
 	if err != nil {
 		t.Fatalf("Evaluate(custom): %v", err)
 	}
@@ -264,6 +272,17 @@ func readGoldens(t *testing.T) []goldenFile {
 		t.Fatalf("decode goldens: %v", err)
 	}
 	return goldens
+}
+
+func goldenByName(t *testing.T, name string) goldenFile {
+	t.Helper()
+	for _, golden := range readGoldens(t) {
+		if golden.Name == name {
+			return golden
+		}
+	}
+	t.Fatalf("golden %q not found", name)
+	return goldenFile{}
 }
 
 func readFixture(t *testing.T, parts ...string) []byte {

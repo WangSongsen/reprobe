@@ -3,6 +3,7 @@ package evaluator
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 
 	"github.com/WangSongsen/reprobe/internal/domain"
@@ -19,7 +20,7 @@ type factValue struct {
 func Evaluate(rules *RuleSet, evidence domain.EvidenceBundle) (domain.Result, error) {
 	if rules == nil || len(rules.rules) == 0 || rules.knowledgeVersion == "" ||
 		domain.ValidateEvidenceBundle(evidence, evidence.RunID) != nil {
-		return domain.Result{}, errEvaluation
+		return domain.Result{}, fmt.Errorf("%w: nil, empty or versionless rule set", errEvaluation)
 	}
 	facts := evidenceFacts(evidence)
 	var fallback *rule
@@ -34,7 +35,7 @@ func Evaluate(rules *RuleSet, evidence domain.EvidenceBundle) (domain.Result, er
 		}
 	}
 	if fallback == nil {
-		return domain.Result{}, errEvaluation
+		return domain.Result{}, fmt.Errorf("%w: no matching rule or fallback", errEvaluation)
 	}
 	return decision(*fallback, rules.knowledgeVersion, evidence), nil
 }

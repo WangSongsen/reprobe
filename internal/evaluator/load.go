@@ -20,6 +20,11 @@ import (
 const (
 	maxRuleSetBytes = 256 << 10
 	maxJSONDepth    = 64
+
+	// unusableLatencyPath and unusableNetworkTTLPath are the telemetry paths the
+	// rules schema mandates in every unusable_fields list (minItems: 2).
+	unusableLatencyPath    = "attempt.*.latency_ms"
+	unusableNetworkTTLPath = "network.ttl"
 )
 
 var (
@@ -175,18 +180,35 @@ func values(items ...string) map[string]bool {
 
 // LoadRuleSet validates and compiles a versioned JSON knowledge pack.
 func LoadRuleSet(raw []byte) (*RuleSet, error) {
-	if len(raw) == 0 || len(raw) > maxRuleSetBytes || rejectDuplicateKeys(raw) != nil || validateRuleSchema(raw) != nil {
-		return nil, errInvalidRuleSet
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("%w: empty input", errInvalidRuleSet)
+	}
+	if len(raw) > maxRuleSetBytes {
+		return nil, fmt.Errorf("%w: input exceeds %d bytes", errInvalidRuleSet, maxRuleSetBytes)
+	}
+	if err := rejectDuplicateKeys(raw); err != nil {
+		return nil, fmt.Errorf("%w: malformed JSON: %v", errInvalidRuleSet, err)
+	}
+	if err := validateRuleSchema(raw); err != nil {
+		return nil, fmt.Errorf("%w: schema validation: %v", errInvalidRuleSet, err)
 	}
 	var wire ruleSetWire
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&wire); err != nil {
-		return nil, errInvalidRuleSet
+		return nil, fmt.Errorf("%w: decode: %v", errInvalidRuleSet, err)
 	}
-	if err := ensureEOF(decoder); err != nil || wire.SchemaVersion != "reprobe.rules.v1" ||
-		!versionPattern.MatchString(wire.KnowledgeVersion) || len(wire.Rules) == 0 {
-		return nil, errInvalidRuleSet
+	if err := ensureEOF(decoder); err != nil {
+		return nil, fmt.Errorf("%w: %v", errInvalidRuleSet, err)
+	}
+	if wire.SchemaVersion != "reprobe.rules.v1" {
+		return nil, fmt.Errorf("%w: schema version %q", errInvalidRuleSet, wire.SchemaVersion)
+	}
+	if !versionPattern.MatchString(wire.KnowledgeVersion) {
+		return nil, fmt.Errorf("%w: knowledge version %q", errInvalidRuleSet, wire.KnowledgeVersion)
+	}
+	if len(wire.Rules) == 0 {
+		return nil, fmt.Errorf("%w: zero rules", errInvalidRuleSet)
 	}
 
 	rules := make([]rule, 0, len(wire.Rules))
@@ -195,8 +217,14 @@ func LoadRuleSet(raw []byte) (*RuleSet, error) {
 	defaults := 0
 	for _, item := range wire.Rules {
 		parsed, err := loadRule(item)
-		if err != nil || ids[item.ID] || sequences[item.Sequence] {
-			return nil, errInvalidRuleSet
+		if err != nil {
+			return nil, fmt.Errorf("%w: rule %q: %v", errInvalidRuleSet, item.ID, err)
+		}
+		if ids[item.ID] {
+			return nil, fmt.Errorf("%w: duplicate rule id %q", errInvalidRuleSet, item.ID)
+		}
+		if sequences[item.Sequence] {
+			return nil, fmt.Errorf("%w: duplicate sequence %d", errInvalidRuleSet, item.Sequence)
 		}
 		ids[item.ID], sequences[item.Sequence] = true, true
 		if parsed.defaultRule {
@@ -205,7 +233,7 @@ func LoadRuleSet(raw []byte) (*RuleSet, error) {
 		rules = append(rules, parsed)
 	}
 	if defaults != 1 {
-		return nil, errInvalidRuleSet
+		return nil, fmt.Errorf("%w: expected exactly one default rule, got %d", errInvalidRuleSet, defaults)
 	}
 	sort.Slice(rules, func(i, j int) bool { return rules[i].sequence < rules[j].sequence })
 	return &RuleSet{schemaVersion: wire.SchemaVersion, knowledgeVersion: wire.KnowledgeVersion, rules: rules}, nil
@@ -224,10 +252,25 @@ func validateRuleSchema(raw []byte) error {
 }
 
 func loadRule(w ruleWire) (rule, error) {
-	if !ruleIDPattern.MatchString(w.ID) || w.Sequence <= 0 || !validVerdict(w.Verdict) || !reasonPattern.MatchString(w.ReasonCode) ||
-		!nonemptyStrings(w.Scope) || !nonemptyStrings(w.KnownFalsePositives) || !nonemptyStrings(w.KnownFalseNegatives) ||
-		!nonemptyStrings(w.BypassNotes) || len(w.UnusableFields) == 0 {
-		return rule{}, errInvalidRuleSet
+	switch {
+	case !ruleIDPattern.MatchString(w.ID):
+		return rule{}, fmt.Errorf("%w: rule id %q", errInvalidRuleSet, w.ID)
+	case w.Sequence <= 0:
+		return rule{}, fmt.Errorf("%w: rule %q sequence %d", errInvalidRuleSet, w.ID, w.Sequence)
+	case !validVerdict(w.Verdict):
+		return rule{}, fmt.Errorf("%w: rule %q verdict %q", errInvalidRuleSet, w.ID, w.Verdict)
+	case !reasonPattern.MatchString(w.ReasonCode):
+		return rule{}, fmt.Errorf("%w: rule %q reason code %q", errInvalidRuleSet, w.ID, w.ReasonCode)
+	case !nonemptyStrings(w.Scope):
+		return rule{}, fmt.Errorf("%w: rule %q has empty scope", errInvalidRuleSet, w.ID)
+	case !nonemptyStrings(w.KnownFalsePositives):
+		return rule{}, fmt.Errorf("%w: rule %q has empty known_false_positives", errInvalidRuleSet, w.ID)
+	case !nonemptyStrings(w.KnownFalseNegatives):
+		return rule{}, fmt.Errorf("%w: rule %q has empty known_false_negatives", errInvalidRuleSet, w.ID)
+	case !nonemptyStrings(w.BypassNotes):
+		return rule{}, fmt.Errorf("%w: rule %q has empty bypass_notes", errInvalidRuleSet, w.ID)
+	case len(w.UnusableFields) == 0:
+		return rule{}, fmt.Errorf("%w: rule %q has empty unusable_fields", errInvalidRuleSet, w.ID)
 	}
 	src, err := loadSource(w.Source)
 	if err != nil {
@@ -244,11 +287,11 @@ func loadRule(w ruleWire) (rule, error) {
 	var when *condition
 	if w.Default {
 		if len(w.When) != 0 {
-			return rule{}, errInvalidRuleSet
+			return rule{}, fmt.Errorf("%w: default rule %q carries a condition", errInvalidRuleSet, w.ID)
 		}
 	} else {
 		if len(w.When) == 0 {
-			return rule{}, errInvalidRuleSet
+			return rule{}, fmt.Errorf("%w: rule %q has no condition", errInvalidRuleSet, w.ID)
 		}
 		when, err = parseCondition(w.When, unusable)
 		if err != nil {
@@ -264,33 +307,47 @@ func loadRule(w ruleWire) (rule, error) {
 
 func loadSource(w sourceWire) (source, error) {
 	allowed := values("derived_practice", "derived_synthetic", "local_experiment", "public_reference")
-	if !allowed[w.Type] || strings.TrimSpace(w.Ref) == "" || len(w.Ref) > 256 {
-		return source{}, errInvalidRuleSet
+	switch {
+	case !allowed[w.Type]:
+		return source{}, fmt.Errorf("%w: source type %q", errInvalidRuleSet, w.Type)
+	case strings.TrimSpace(w.Ref) == "":
+		return source{}, fmt.Errorf("%w: source type %q has blank ref", errInvalidRuleSet, w.Type)
+	case len(w.Ref) > 256:
+		return source{}, fmt.Errorf("%w: source type %q ref exceeds 256 bytes", errInvalidRuleSet, w.Type)
 	}
 	if w.Type == "derived_synthetic" {
 		if w.Synthetic == nil || !*w.Synthetic {
-			return source{}, errInvalidRuleSet
+			return source{}, fmt.Errorf("%w: synthetic source %q is not labelled synthetic", errInvalidRuleSet, w.Type)
 		}
 	} else if w.Synthetic != nil && *w.Synthetic {
-		return source{}, errInvalidRuleSet
+		return source{}, fmt.Errorf("%w: source type %q is falsely labelled synthetic", errInvalidRuleSet, w.Type)
 	}
 	return source{typeName: w.Type, ref: w.Ref, synthetic: w.Synthetic != nil && *w.Synthetic}, nil
 }
 
 func loadEvidence(w evidenceWire, defaultRule bool) (evidenceRequirement, error) {
 	if defaultRule {
-		if w.Mode != "all_available" || len(w.Kinds) != 0 {
-			return evidenceRequirement{}, errInvalidRuleSet
+		if w.Mode != "all_available" {
+			return evidenceRequirement{}, fmt.Errorf("%w: default evidence mode %q", errInvalidRuleSet, w.Mode)
+		}
+		if len(w.Kinds) != 0 {
+			return evidenceRequirement{}, fmt.Errorf("%w: default evidence must not list kinds", errInvalidRuleSet)
 		}
 		return evidenceRequirement{mode: w.Mode}, nil
 	}
-	if w.Mode != "required_kinds" || len(w.Kinds) == 0 {
-		return evidenceRequirement{}, errInvalidRuleSet
+	if w.Mode != "required_kinds" {
+		return evidenceRequirement{}, fmt.Errorf("%w: evidence mode %q", errInvalidRuleSet, w.Mode)
+	}
+	if len(w.Kinds) == 0 {
+		return evidenceRequirement{}, fmt.Errorf("%w: required_kinds evidence lists no kinds", errInvalidRuleSet)
 	}
 	seen := make(map[domain.AttemptKind]bool, len(w.Kinds))
 	for _, kind := range w.Kinds {
-		if !validAttemptKind(kind) || seen[kind] {
-			return evidenceRequirement{}, errInvalidRuleSet
+		if !validAttemptKind(kind) {
+			return evidenceRequirement{}, fmt.Errorf("%w: unknown evidence kind %q", errInvalidRuleSet, kind)
+		}
+		if seen[kind] {
+			return evidenceRequirement{}, fmt.Errorf("%w: duplicate evidence kind %q", errInvalidRuleSet, kind)
 		}
 		seen[kind] = true
 	}
@@ -301,29 +358,42 @@ func loadUnusable(items []unusableFieldWire) ([]unusableField, error) {
 	seen := make(map[string]bool, len(items))
 	result := make([]unusableField, 0, len(items))
 	for _, item := range items {
-		if strings.TrimSpace(item.Path) == "" || strings.TrimSpace(item.Reason) == "" || len(item.Path) > 128 || len(item.Reason) > 512 || seen[item.Path] {
-			return nil, errInvalidRuleSet
+		switch {
+		case strings.TrimSpace(item.Path) == "":
+			return nil, fmt.Errorf("%w: unusable field has blank path", errInvalidRuleSet)
+		case strings.TrimSpace(item.Reason) == "":
+			return nil, fmt.Errorf("%w: unusable field %q has blank reason", errInvalidRuleSet, item.Path)
+		case len(item.Path) > 128:
+			return nil, fmt.Errorf("%w: unusable field %q path exceeds 128 bytes", errInvalidRuleSet, item.Path)
+		case len(item.Reason) > 512:
+			return nil, fmt.Errorf("%w: unusable field %q reason exceeds 512 bytes", errInvalidRuleSet, item.Path)
+		case seen[item.Path]:
+			return nil, fmt.Errorf("%w: duplicate unusable field %q", errInvalidRuleSet, item.Path)
 		}
 		seen[item.Path] = true
 		result = append(result, unusableField{path: item.Path, reason: item.Reason})
 	}
-	if !seen["attempt.*.latency_ms"] || !seen["network.ttl"] {
-		return nil, errInvalidRuleSet
+	if !seen[unusableLatencyPath] || !seen[unusableNetworkTTLPath] {
+		return nil, fmt.Errorf("%w: unusable_fields must include %q and %q",
+			errInvalidRuleSet, unusableLatencyPath, unusableNetworkTTLPath)
 	}
 	return result, nil
 }
 
 func parseCondition(raw json.RawMessage, unusable []unusableField) (*condition, error) {
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &object); err != nil || len(object) != 1 {
-		return nil, errInvalidRuleSet
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return nil, fmt.Errorf("%w: condition is not a JSON object: %v", errInvalidRuleSet, err)
+	}
+	if len(object) != 1 {
+		return nil, fmt.Errorf("%w: condition must name exactly one operator", errInvalidRuleSet)
 	}
 	for op, payload := range object {
 		switch op {
 		case "all", "any":
 			var raws []json.RawMessage
 			if err := json.Unmarshal(payload, &raws); err != nil || len(raws) == 0 {
-				return nil, errInvalidRuleSet
+				return nil, fmt.Errorf("%w: operator %q payload must be a non-empty array", errInvalidRuleSet, op)
 			}
 			c := &condition{op: op}
 			for _, item := range raws {
@@ -337,11 +407,11 @@ func parseCondition(raw json.RawMessage, unusable []unusableField) (*condition, 
 		case "eq":
 			var pair []json.RawMessage
 			if err := json.Unmarshal(payload, &pair); err != nil || len(pair) != 2 {
-				return nil, errInvalidRuleSet
+				return nil, fmt.Errorf("%w: operator %q payload must be a two-element array", errInvalidRuleSet, op)
 			}
 			var path string
 			if err := json.Unmarshal(pair[0], &path); err != nil {
-				return nil, errInvalidRuleSet
+				return nil, fmt.Errorf("%w: operator %q path must be a string", errInvalidRuleSet, op)
 			}
 			spec, err := validateFactPath(path, unusable)
 			if err != nil {
@@ -349,13 +419,13 @@ func parseCondition(raw json.RawMessage, unusable []unusableField) (*condition, 
 			}
 			value, err := decodeScalar(pair[1])
 			if err != nil || !validExpected(spec, value) {
-				return nil, errInvalidRuleSet
+				return nil, fmt.Errorf("%w: operator %q value does not match fact %q", errInvalidRuleSet, op, path)
 			}
 			return &condition{op: op, path: path, want: value}, nil
 		case "exists":
 			var path string
 			if err := json.Unmarshal(payload, &path); err != nil {
-				return nil, errInvalidRuleSet
+				return nil, fmt.Errorf("%w: operator %q path must be a string", errInvalidRuleSet, op)
 			}
 			if _, err := validateFactPath(path, unusable); err != nil {
 				return nil, err
@@ -364,13 +434,16 @@ func parseCondition(raw json.RawMessage, unusable []unusableField) (*condition, 
 		case "all_equal":
 			var paths []string
 			if err := json.Unmarshal(payload, &paths); err != nil || len(paths) < 2 {
-				return nil, errInvalidRuleSet
+				return nil, fmt.Errorf("%w: operator %q payload must be an array with at least two paths", errInvalidRuleSet, op)
 			}
 			var first factSpec
 			for i, path := range paths {
 				spec, err := validateFactPath(path, unusable)
-				if err != nil || i > 0 && (spec.kind != first.kind || !sameEnum(spec.enum, first.enum)) {
-					return nil, errInvalidRuleSet
+				if err != nil {
+					return nil, err
+				}
+				if i > 0 && (spec.kind != first.kind || !sameEnum(spec.enum, first.enum)) {
+					return nil, fmt.Errorf("%w: operator %q paths must share one fact type", errInvalidRuleSet, op)
 				}
 				if i == 0 {
 					first = spec
@@ -378,21 +451,21 @@ func parseCondition(raw json.RawMessage, unusable []unusableField) (*condition, 
 			}
 			return &condition{op: op, paths: slices.Clone(paths)}, nil
 		default:
-			return nil, errInvalidRuleSet
+			return nil, fmt.Errorf("%w: unknown operator %q", errInvalidRuleSet, op)
 		}
 	}
-	return nil, errInvalidRuleSet
+	return nil, fmt.Errorf("%w: condition has no operator", errInvalidRuleSet)
 }
 
 func validateFactPath(path string, unusable []unusableField) (factSpec, error) {
 	for _, item := range unusable {
 		if item.path == path || strings.Contains(item.path, "*") && wildcardMatch(item.path, path) {
-			return factSpec{}, errInvalidRuleSet
+			return factSpec{}, fmt.Errorf("%w: unusable fact %q referenced in condition", errInvalidRuleSet, path)
 		}
 	}
 	spec, ok := factSpecs[path]
 	if !ok {
-		return factSpec{}, errInvalidRuleSet
+		return factSpec{}, fmt.Errorf("%w: unknown fact %q", errInvalidRuleSet, path)
 	}
 	return spec, nil
 }
@@ -416,7 +489,7 @@ func decodeScalar(raw json.RawMessage) (any, error) {
 	case nil, bool, string, json.Number:
 		return value, nil
 	default:
-		return nil, errInvalidRuleSet
+		return nil, fmt.Errorf("%w: expected value must be a scalar", errInvalidRuleSet)
 	}
 }
 
@@ -491,7 +564,7 @@ func rejectDuplicateKeys(raw []byte) error {
 
 func walkJSON(decoder *json.Decoder, depth int) error {
 	if depth > maxJSONDepth {
-		return errInvalidRuleSet
+		return fmt.Errorf("%w: JSON nesting exceeds %d levels", errInvalidRuleSet, maxJSONDepth)
 	}
 	token, err := decoder.Token()
 	if err != nil {
@@ -510,8 +583,11 @@ func walkJSON(decoder *json.Decoder, depth int) error {
 				return err
 			}
 			key, ok := keyToken.(string)
-			if !ok || seen[key] {
-				return errInvalidRuleSet
+			if !ok {
+				return fmt.Errorf("%w: non-string JSON key", errInvalidRuleSet)
+			}
+			if seen[key] {
+				return fmt.Errorf("%w: duplicate JSON key %q", errInvalidRuleSet, key)
 			}
 			seen[key] = true
 			if err := walkJSON(decoder, depth+1); err != nil {
@@ -520,7 +596,7 @@ func walkJSON(decoder *json.Decoder, depth int) error {
 		}
 		end, err := decoder.Token()
 		if err != nil || end != json.Delim('}') {
-			return errInvalidRuleSet
+			return fmt.Errorf("%w: unterminated JSON object", errInvalidRuleSet)
 		}
 	case '[':
 		for decoder.More() {
@@ -530,10 +606,10 @@ func walkJSON(decoder *json.Decoder, depth int) error {
 		}
 		end, err := decoder.Token()
 		if err != nil || end != json.Delim(']') {
-			return errInvalidRuleSet
+			return fmt.Errorf("%w: unterminated JSON array", errInvalidRuleSet)
 		}
 	default:
-		return errInvalidRuleSet
+		return fmt.Errorf("%w: unexpected JSON delimiter", errInvalidRuleSet)
 	}
 	return nil
 }
@@ -541,7 +617,7 @@ func walkJSON(decoder *json.Decoder, depth int) error {
 func ensureEOF(decoder *json.Decoder) error {
 	if _, err := decoder.Token(); err != io.EOF {
 		if err == nil {
-			return fmt.Errorf("trailing JSON")
+			return errors.New("trailing JSON")
 		}
 		return err
 	}

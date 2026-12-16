@@ -9,7 +9,7 @@ func TestPromptTextCannotAffectEvaluation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidence := evidenceForGolden(t, readGoldens(t)[1])
+	evidence := evidenceForGolden(t, goldenByName(t, "historical credential accepted and control rejected"))
 	first, err := Evaluate(rules, evidence)
 	if err != nil {
 		t.Fatal(err)
