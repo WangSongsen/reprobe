@@ -1,0 +1,13 @@
+{
+  "schema_version": "reprobe.result.v1",
+  "task_id": "task-01",
+  "run_id": "run-fixture",
+  "verdict": "confirmed",
+  "reason_code": "HISTORICAL_ACCEPTED_CONTROL_REJECTED",
+  "evidence_refs": ["ev-a", "ev-h", "ev-n"],
+  "knowledge_rule_ids": ["RTSP-AUTH-002"],
+  "knowledge_version": "1.0.0",
+  "evaluator_version": "1.0.0",
+  "normalized_task_hash": "sha256:4127593d0a14fffef65dc42e8f987cd9c7dc21da02959bacc36ed8d9f058c7d9",
+  "evaluated_at": "2026-12-15T08:00:02Z"
+}

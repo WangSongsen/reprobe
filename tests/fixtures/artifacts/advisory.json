@@ -1,0 +1,6 @@
+{
+  "schema_version": "reprobe.advisory.v1",
+  "evidence_refs": ["ev-a", "ev-h", "ev-n"],
+  "summary": "Anonymous access rejected with a healthy Digest challenge; the historical credential was accepted and the negative control rejected, confirming the weak credential finding.",
+  "next_steps": "Rotate the credential and re-run the retest after the change window."
+}
