@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -29,12 +28,10 @@ const (
 	totalTimeoutMs   = 20000
 )
 
-var handleRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
 // ValidHandle reports whether the dispatcher-issued opaque handle is
 // syntactically safe to resolve under the fixed task roots.
 func ValidHandle(handle string) bool {
-	return handleRe.MatchString(handle) && handle != "." && handle != ".."
+	return domain.ValidIdentifier(handle)
 }
 
 // RunRetest executes the controlled probe for one claimed task: validate the
@@ -92,15 +89,17 @@ func RunRetest(ctx context.Context, env Env, client RetestClient, handle, alias 
 		return err
 	}
 	fail := func(class string) error {
+		// Every path out carries the classified failure: a cleanup error must
+		// never obscure the redacted class the failure artifact recorded.
 		_, werr := env.WriteFailureArtifact(task.TaskID, run.ID(), class, time.Now().UTC().Format(time.RFC3339Nano))
 		if werr != nil {
-			return werr
+			return fmt.Errorf("probe failed (%s): write failure artifact: %w", class, werr)
 		}
 		if merr := env.MoveTaskToFailed(handle); merr != nil {
-			return merr
+			return fmt.Errorf("probe failed (%s): archive task: %w", class, merr)
 		}
 		if lerr := d.ReleaseLease(); lerr != nil {
-			return lerr
+			return fmt.Errorf("probe failed (%s): release lease: %w", class, lerr)
 		}
 		return fmt.Errorf("probe failed (%s)", class)
 	}

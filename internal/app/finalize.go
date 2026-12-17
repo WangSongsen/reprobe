@@ -15,7 +15,7 @@ import (
 // manifest, and seals the run with the completion marker. It fails closed on
 // any integrity violation (design §5.3).
 func RunFinalize(ctx context.Context, env Env, runID, alias string) error {
-	if !handleRe.MatchString(runID) || runID == "." || runID == ".." {
+	if !domain.ValidIdentifier(runID) {
 		return fmt.Errorf("invalid run id %q", runID)
 	}
 	rules, err := env.Rules()
@@ -90,10 +90,12 @@ func RunFinalize(ctx context.Context, env Env, runID, alias string) error {
 	default:
 		return fmt.Errorf("run %s is not probe-complete", run.ID())
 	}
-	_ = reportJSON // the machine readable report ships alongside report.md
+	// The machine readable report is persisted alongside report.md so the
+	// acceptance gate can inspect the report without re-deriving it.
 	return run.Finalize(artifacts.FinalizeOptions{
-		Report: rep.Markdown(),
-		Audit:  audit,
+		Report:     rep.Markdown(),
+		ReportJSON: reportJSON,
+		Audit:      audit,
 	})
 }
 

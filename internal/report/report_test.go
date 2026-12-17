@@ -122,3 +122,95 @@ func TestReportRejectsEmptyRuleMetadata(t *testing.T) {
 		t.Fatal("Build accepted a result bound to a rule set without the rule")
 	}
 }
+
+// TestBuildSortsRuleNotes pins the byte-stable contract: regardless of the
+// order the evaluator recorded rule ids in, the assembled report emits rule
+// notes sorted by rule id.
+func TestBuildSortsRuleNotes(t *testing.T) {
+	t.Parallel()
+	task, bundle, result, rules := buildFixtures(t)
+	result.KnowledgeRuleIDs = []string{"RTSP-AUTH-006", "RTSP-AUTH-001", "RTSP-AUTH-003"}
+	rep, err := Build(task, bundle, result, rules, nil, "", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := rep.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		RuleNotes []struct {
+			RuleID string `json:"rule_id"`
+		} `json:"rule_notes"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"RTSP-AUTH-001", "RTSP-AUTH-003", "RTSP-AUTH-006"}
+	if len(got.RuleNotes) != len(want) {
+		t.Fatalf("rule notes = %+v, want %v", got.RuleNotes, want)
+	}
+	for i, id := range want {
+		if got.RuleNotes[i].RuleID != id {
+			t.Fatalf("rule notes = %+v, want sorted %v", got.RuleNotes, want)
+		}
+	}
+}
+
+// TestMarkdownRendersRuleScope pins the human report contract: the rule
+// notes carry the same scope metadata the JSON section does.
+func TestMarkdownRendersRuleScope(t *testing.T) {
+	t.Parallel()
+	task, bundle, result, rules := buildFixtures(t)
+	rep, err := Build(task, bundle, result, rules, nil, "", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := string(rep.Markdown())
+	if !strings.Contains(md, "适用范围: rtsp, digest") {
+		t.Fatalf("markdown rule notes missing scope: %s", md)
+	}
+}
+
+// TestMarkdownRendersRealmFingerprint pins the evidence table contract: the
+// realm fingerprint column is part of the human report so two runs against
+// the same digest realm are comparable by eye.
+func TestMarkdownRendersRealmFingerprint(t *testing.T) {
+	t.Parallel()
+	task, bundle, result, rules := buildFixtures(t)
+	rep, err := Build(task, bundle, result, rules, nil, "", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := string(rep.Markdown())
+	if !strings.Contains(md, "realm 指纹") {
+		t.Fatalf("markdown evidence table missing realm fingerprint column: %s", md)
+	}
+	if !strings.Contains(md, "hmac-sha256:v1:bbb") {
+		t.Fatalf("markdown evidence table missing realm fingerprint value: %s", md)
+	}
+}
+
+// TestJSONAdvisoryAlwaysMarkedNonAuthoritative pins design §5.4: whenever
+// the advisory object is present in the machine report it carries the
+// explicit non_authoritative marker, so no consumer can mistake it for the
+// deterministic conclusion.
+func TestJSONAdvisoryAlwaysMarkedNonAuthoritative(t *testing.T) {
+	t.Parallel()
+	task, bundle, result, rules := buildFixtures(t)
+	adv := &Advisory{Summary: "人工复核建议。", EvidenceRefs: []string{"ev-a"}}
+	rep, err := Build(task, bundle, result, rules, adv, "", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := rep.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"non_authoritative": true`) {
+		t.Fatalf("advisory JSON missing non_authoritative marker: %s", raw)
+	}
+	if strings.Contains(string(raw), `"non_authoritative": false`) {
+		t.Fatalf("advisory JSON must never carry a false marker: %s", raw)
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -20,8 +19,6 @@ const (
 	maxSummaryRunes       = 8192
 )
 
-var evidenceRefRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
 // advisoryInput is the strict wire contract for the LLM output. Unknown
 // fields — verdict, reason_code, run ids, targets, anything — are rejected
 // by the strict decoder.
@@ -35,7 +32,7 @@ type advisoryInput struct {
 // and stages it for the run. Deterministic fields are unreachable by
 // construction: they are not part of the schema.
 func RunAdvisorySubmit(env Env, runID string, raw []byte) error {
-	if !handleRe.MatchString(runID) || runID == "." || runID == ".." {
+	if !domain.ValidIdentifier(runID) {
 		return fmt.Errorf("invalid run id %q", runID)
 	}
 	if len(raw) > maxAdvisoryBytes {
@@ -58,7 +55,7 @@ func RunAdvisorySubmit(env Env, runID string, raw []byte) error {
 		return fmt.Errorf("advisory summary invalid")
 	}
 	for _, ref := range input.EvidenceRefs {
-		if !evidenceRefRe.MatchString(ref) {
+		if !domain.ValidIdentifier(ref) {
 			return fmt.Errorf("advisory evidence ref %q invalid", ref)
 		}
 	}

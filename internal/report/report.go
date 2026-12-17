@@ -21,9 +21,12 @@ const SchemaVersion = "reprobe.report.v1"
 
 // Advisory is the non-authoritative model output, redacted and validated
 // upstream. It may be nil: the deterministic result stands alone.
+// NonAuthoritative is always true in a serialized report (design §5.4):
+// consumers must never mistake the advisory for the deterministic section.
 type Advisory struct {
-	Summary      string   `json:"summary"`
-	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	NonAuthoritative bool     `json:"non_authoritative"`
+	Summary          string   `json:"summary"`
+	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
 }
 
 // Report is the assembled, redacted finding for one run.
@@ -86,6 +89,11 @@ func Build(task domain.RetestTask, bundle domain.EvidenceBundle, result domain.R
 				return Report{}, fmt.Errorf("report: advisory references unknown evidence %q", ref)
 			}
 		}
+		// The marker is forced here, not trusted from the caller: every
+		// serialized advisory must carry non_authoritative=true (design §5.4).
+		marked := *advisory
+		marked.NonAuthoritative = true
+		advisory = &marked
 	}
 	var notes []ruleNote
 	for _, id := range result.KnowledgeRuleIDs {
@@ -101,6 +109,10 @@ func Build(task domain.RetestTask, bundle domain.EvidenceBundle, result domain.R
 			BypassNotes:         meta.BypassNotes,
 		})
 	}
+	// Deterministic ordering is part of the byte-stable report contract:
+	// rule notes are always emitted sorted by rule id, regardless of the
+	// order the evaluator recorded them in.
+	SortRuleNotes(notes)
 	var attempts []attempt
 	for _, a := range bundle.Attempts {
 		attempts = append(attempts, attempt{
@@ -110,7 +122,7 @@ func Build(task domain.RetestTask, bundle domain.EvidenceBundle, result domain.R
 			AuthScheme:  enumStr(a.AuthScheme),
 			ErrorClass:  enumStr(a.ErrorClass),
 			LatencyMS:   u32str(a.LatencyMS),
-			RealmFinger: strPtr(a.RealmFingerprint),
+			RealmFinger: enumStr(a.RealmFingerprint),
 		})
 	}
 	return Report{
@@ -152,15 +164,18 @@ func (r Report) Markdown() []byte {
 	fmt.Fprintf(&b, "- **知识规则:** %s（知识包版本 `%s`，评估器 `%s`）\n\n",
 		strings.Join(r.KnowledgeRuleIDs, ", "), r.KnowledgeVersion, r.EvaluatorVersion)
 	b.WriteString("### 证据摘要\n\n")
-	b.WriteString("| 尝试 | 结果 | RTSP | 认证方式 | 错误类别 | 耗时(ms) |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("| 尝试 | 结果 | RTSP | 认证方式 | 错误类别 | 耗时(ms) | realm 指纹 |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, a := range r.Attempts {
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n",
-			a.Kind, a.Outcome, orDash(a.RTSPStatus), orDash(a.AuthScheme), orDash(a.ErrorClass), orDash(a.LatencyMS))
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n",
+			a.Kind, a.Outcome, orDash(a.RTSPStatus), orDash(a.AuthScheme), orDash(a.ErrorClass), orDash(a.LatencyMS), orDash(a.RealmFinger))
 	}
 	b.WriteString("\n### 规则说明\n\n")
 	for _, n := range r.RuleNotes {
 		fmt.Fprintf(&b, "**%s**\n\n", n.RuleID)
+		if len(n.Scope) > 0 {
+			fmt.Fprintf(&b, "- 适用范围: %s\n", strings.Join(n.Scope, ", "))
+		}
 		for _, fp := range n.KnownFalsePositives {
 			fmt.Fprintf(&b, "- 已知误报: %s\n", fp)
 		}
@@ -207,13 +222,6 @@ func u32str(p *uint32) string {
 		return ""
 	}
 	return fmt.Sprintf("%d", *p)
-}
-
-func strPtr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }
 
 func enumStr[T ~string](p *T) string {

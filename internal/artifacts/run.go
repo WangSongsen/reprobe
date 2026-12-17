@@ -13,9 +13,10 @@ import (
 // optional: advisory may be missing without changing the deterministic result
 // (design §5.3/§5.4).
 type FinalizeOptions struct {
-	Advisory []byte // advisory-staging/advisory.json, validated upstream
-	Report   []byte // report.md
-	Audit    []byte // audit-manifest.json
+	Advisory   []byte // advisory-staging/advisory.json, validated upstream
+	Report     []byte // report.md
+	ReportJSON []byte // report.json, the machine readable twin of report.md
+	Audit      []byte // audit-manifest.json
 }
 
 // WriteCore atomically writes the three core artifacts and the SHA-256
@@ -209,6 +210,11 @@ func (r *Run) Finalize(opts FinalizeOptions) error {
 	}
 	if opts.Report != nil {
 		if err := atomicWrite(filepath.Join(dir, reportName), opts.Report); err != nil {
+			return err
+		}
+	}
+	if opts.ReportJSON != nil {
+		if err := atomicWrite(filepath.Join(dir, reportJSONName), opts.ReportJSON); err != nil {
 			return err
 		}
 	}

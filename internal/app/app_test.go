@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,9 +96,11 @@ func claimTask(t *testing.T, env Env) []byte {
 	return task
 }
 
-// protoEvidence builds a *v1.EvidenceBundle from the domain fixture by
-// translating the wire enum names (protojson contract).
-func protoEvidence(t *testing.T, runID string) *v1.EvidenceBundle {
+// protoEvidenceCustom builds a *v1.EvidenceBundle from the domain fixture by
+// translating the wire enum names (protojson contract). The run id and the
+// evidence ids are caller-chosen so tests can build independent runs whose
+// evidence sets do not overlap.
+func protoEvidenceCustom(t *testing.T, runID, evidenceID string, attemptIDs []string) *v1.EvidenceBundle {
 	t.Helper()
 	raw, err := os.ReadFile("../../tests/fixtures/domain/evidence.json")
 	if err != nil {
@@ -108,6 +111,7 @@ func protoEvidence(t *testing.T, runID string) *v1.EvidenceBundle {
 		t.Fatal(err)
 	}
 	obj["run_id"] = runID
+	obj["evidence_id"] = evidenceID
 	kindMap := map[string]string{
 		"anonymous":             "ATTEMPT_KIND_ANONYMOUS",
 		"historical_credential": "ATTEMPT_KIND_HISTORICAL_CREDENTIAL",
@@ -118,8 +122,9 @@ func protoEvidence(t *testing.T, runID string) *v1.EvidenceBundle {
 		"rejected": "ATTEMPT_OUTCOME_REJECTED",
 	}
 	attempts := obj["attempts"].([]any)
-	for _, item := range attempts {
+	for i, item := range attempts {
 		a := item.(map[string]any)
+		a["id"] = attemptIDs[i]
 		a["kind"] = kindMap[a["kind"].(string)]
 		a["outcome"] = outcomeMap[a["outcome"].(string)]
 		if a["auth_scheme"] != nil {
@@ -138,6 +143,12 @@ func protoEvidence(t *testing.T, runID string) *v1.EvidenceBundle {
 		t.Fatal(err)
 	}
 	return &bundle
+}
+
+// protoEvidence builds a *v1.EvidenceBundle from the domain fixture by
+// translating the wire enum names (protojson contract).
+func protoEvidence(t *testing.T, runID string) *v1.EvidenceBundle {
+	return protoEvidenceCustom(t, runID, "bundle-01", []string{"ev-a", "ev-h", "ev-n"})
 }
 
 func TestRunEnqueueValidAndDuplicate(t *testing.T) {
@@ -220,6 +231,37 @@ func TestRunRetestPolicyDeniedArchives(t *testing.T) {
 	}
 }
 
+// TestClassifyRPCError pins the redaction contract: Connect codes map to
+// fixed classes and the error text (which may carry target data) never
+// influences the outcome.
+func TestClassifyRPCError(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		code connect.Code
+		want string
+	}{
+		{"permission denied", connect.CodePermissionDenied, "policy_denied"},
+		{"resource exhausted", connect.CodeResourceExhausted, "resource_exhausted"},
+		{"deadline exceeded", connect.CodeDeadlineExceeded, "deadline_exceeded"},
+		{"internal", connect.CodeInternal, "rpc_error"},
+		{"unavailable", connect.CodeUnavailable, "rpc_error"},
+		{"unknown", connect.CodeUnknown, "rpc_error"},
+	}
+	for _, tc := range cases {
+		got := classifyRPCError(connect.NewError(tc.code, "target data must never leak"))
+		if got != tc.want {
+			t.Errorf("%s: classifyRPCError = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := classifyRPCError(errors.New("plain error")); got != "rpc_error" {
+		t.Errorf("non-connect error = %q, want rpc_error", got)
+	}
+	if got := classifyRPCError(nil); got != "rpc_error" {
+		t.Errorf("nil error = %q, want rpc_error", got)
+	}
+}
+
 func TestRunRetestRejectsUnclaimedHandle(t *testing.T) {
 	t.Parallel()
 	env := newEnv(t)
@@ -228,6 +270,95 @@ func TestRunRetestRejectsUnclaimedHandle(t *testing.T) {
 	}
 	if err := RunRetest(t.Context(), env, &fakeClient{}, "../etc", ""); err == nil {
 		t.Fatal("traversal handle succeeded")
+	}
+}
+
+// TestRunRetestRejectsResumeAndReuse pins the two-level idempotency gate at
+// the app layer: a probe-complete run refuses a second probe (ActionResume)
+// and a completed run refuses any retest (ActionReuse). In both cases the
+// RPC client must never be called — no path may re-authenticate the target.
+func TestRunRetestRejectsResumeAndReuse(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	claimTask(t, env)
+	client := &fakeClient{evidence: protoEvidence(t, "run-x")}
+	if err := RunRetest(t.Context(), env, client, "task-01", ""); err != nil {
+		t.Fatal(err)
+	}
+	runID := client.lastReq.RunId
+
+	resume := &fakeClient{evidence: protoEvidence(t, "run-x")}
+	err := RunRetest(t.Context(), env, resume, "task-01", "")
+	if err == nil || !strings.Contains(err.Error(), "probe-complete") {
+		t.Fatalf("resume retest = %v, want probe-complete refusal", err)
+	}
+	if resume.calls != 0 {
+		t.Fatalf("resume retest reached the RPC client %d times", resume.calls)
+	}
+
+	if err := RunFinalize(t.Context(), env, runID, ""); err != nil {
+		t.Fatal(err)
+	}
+	reuse := &fakeClient{evidence: protoEvidence(t, "run-x")}
+	err = RunRetest(t.Context(), env, reuse, "task-01", "")
+	if err == nil || !strings.Contains(err.Error(), "already completed") {
+		t.Fatalf("reuse retest = %v, want completed refusal", err)
+	}
+	if reuse.calls != 0 {
+		t.Fatalf("reuse retest reached the RPC client %d times", reuse.calls)
+	}
+}
+
+// TestRunAdvisorySubmitRejectsCrossRunEvidenceRef runs two independent runs
+// under one store and proves that an advisory for run B referencing run A's
+// evidence ids is rejected: evidence refs are bound to their own run only.
+func TestRunAdvisorySubmitRejectsCrossRunEvidenceRef(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	claimTask(t, env)
+	clientA := &fakeClient{evidence: protoEvidence(t, "run-a")}
+	if err := RunRetest(t.Context(), env, clientA, "task-01", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunFinalize(t.Context(), env, clientA.lastReq.RunId, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Admit a second task; drive dispatch rounds until it is claimed (the
+	// first round archives the completed task-01).
+	taskB := fixture(t, "task.json")
+	taskB = bytes.Replace(taskB, []byte(`"task_id": "task-01"`), []byte(`"task_id": "task-02"`), 1)
+	if err := os.WriteFile(filepath.Join(env.TasksDir, "inbox", "task-02.json"), taskB, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clientB := &fakeClient{evidence: protoEvidenceCustom(t, "run-b", "bundle-02", []string{"ev-b1", "ev-b2", "ev-b3"})}
+	claimed := false
+	for range 3 {
+		dec, err := DispatchNext(t.Context(), DispatchConfig{
+			TasksDir:       env.TasksDir,
+			ArtifactsRoot:  env.ArtifactsRoot,
+			KnowledgeRules: env.KnowledgeRules,
+			Key:            env.Key,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dec.Action == "run_agent" && dec.TaskHandle == "task-02" {
+			claimed = true
+			break
+		}
+	}
+	if !claimed {
+		t.Fatal("task-02 was never claimed")
+	}
+	if err := RunRetest(t.Context(), env, clientB, "task-02", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run A's evidence ref submitted against run B must be unknown there.
+	bad := []byte(`{"schema_version":"reprobe.advisory.v1","evidence_refs":["ev-a"],"summary":"复核建议。"}`)
+	if err := RunAdvisorySubmit(env, clientB.lastReq.RunId, bad); err == nil {
+		t.Fatal("advisory referencing another run's evidence accepted")
 	}
 }
 
@@ -253,6 +384,13 @@ func TestRunAdvisorySubmitAndGuards(t *testing.T) {
 	if err != nil || !present {
 		t.Fatalf("advisory not staged: (%v, %v)", present, err)
 	}
+	// Snapshot the core manifest: rejected advisory submissions must never
+	// mutate the deterministic core.
+	manifestPath := filepath.Join(env.ArtifactsRoot, "runs", runID, "core-manifest.json")
+	before, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, bad := range map[string][]byte{
 		"unknown-evidence":  []byte(`{"schema_version":"reprobe.advisory.v1","evidence_refs":["ev-ghost"],"summary":"x"}`),
 		"forbidden-verdict": []byte(`{"schema_version":"reprobe.advisory.v1","summary":"x","verdict":"confirmed"}`),
@@ -266,6 +404,13 @@ func TestRunAdvisorySubmitAndGuards(t *testing.T) {
 	oversized[0] = '{'
 	if err := RunAdvisorySubmit(env, runID, oversized); err == nil {
 		t.Fatal("oversized advisory accepted")
+	}
+	after, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("rejected advisory submissions mutated the core manifest")
 	}
 }
 
@@ -296,7 +441,28 @@ func TestRunFinalizeAndVerify(t *testing.T) {
 			t.Fatalf("report leaks %q: %s", forbidden, md)
 		}
 	}
-	if err := RunVerifyRun(t.Context(), env, runID); err != nil {
+	// The machine readable report is persisted alongside report.md.
+	reportJSON, err := os.ReadFile(filepath.Join(env.ArtifactsRoot, "runs", runID, "report.json"))
+	if err != nil {
+		t.Fatalf("report.json missing after finalize: %v", err)
+	}
+	var machine struct {
+		RunID    string `json:"run_id"`
+		Verdict  string `json:"verdict"`
+		Advisory *struct {
+			NonAuthoritative bool `json:"non_authoritative"`
+		} `json:"advisory"`
+	}
+	if err := json.Unmarshal(reportJSON, &machine); err != nil {
+		t.Fatalf("report.json unreadable: %v", err)
+	}
+	if machine.RunID != runID || machine.Verdict != "confirmed" {
+		t.Fatalf("report.json = %+v, want run %s verdict confirmed", machine, runID)
+	}
+	if machine.Advisory == nil || !machine.Advisory.NonAuthoritative {
+		t.Fatalf("report.json advisory missing non_authoritative marker: %s", reportJSON)
+	}
+	if _, err := RunVerifyRun(t.Context(), env, runID); err != nil {
 		t.Fatal(err)
 	}
 	// Idempotent finalize.

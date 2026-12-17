@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
 // LogFetcher is the host-side seam for OctoBus log retrieval (design §11.3).
@@ -21,7 +23,7 @@ type LogFetcher interface {
 // updates the run's audit manifest. The Agent sandbox never runs this: it is
 // a host verification command.
 func RunAuditAttach(ctx context.Context, env Env, runID string, fetcher LogFetcher) error {
-	if !handleRe.MatchString(runID) || runID == "." || runID == ".." {
+	if !domain.ValidIdentifier(runID) {
 		return fmt.Errorf("invalid run id %q", runID)
 	}
 	store, err := env.Store()
@@ -56,7 +58,7 @@ func readAuditManifest(env Env, runID string) (auditManifest, error) {
 	var manifest auditManifest
 	raw, err := os.ReadFile(auditManifestPath(env, runID))
 	if err != nil {
-		return manifest, err
+		return manifest, fmt.Errorf("read audit manifest: %w", err)
 	}
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return manifest, fmt.Errorf("audit manifest unreadable: %w", err)
@@ -72,15 +74,18 @@ func writeAuditManifest(env Env, runID string, manifest auditManifest) error {
 	path := auditManifestPath(env, runID)
 	tmp, err := os.CreateTemp(filepath.Dir(path), "audit-*.tmp")
 	if err != nil {
-		return err
+		return fmt.Errorf("create audit temp: %w", err)
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(raw); err != nil {
 		tmp.Close()
-		return err
+		return fmt.Errorf("write audit manifest: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return fmt.Errorf("close audit manifest: %w", err)
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("commit audit manifest: %w", err)
+	}
+	return nil
 }

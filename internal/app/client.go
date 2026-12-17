@@ -50,19 +50,22 @@ type gatewayHTTPClient struct {
 func (g *gatewayHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+g.token)
 	body, err := io.ReadAll(req.Body)
-	if err == nil {
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		var probe v1.RetestRTSPWeakCredentialRequest
-		// The Connect transport negotiates the codec; decode by the
-		// content type so the run id can be bound to the User-Agent.
-		if strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {
-			err = protojson.Unmarshal(body, &probe)
-		} else {
-			err = proto.Unmarshal(body, &probe)
-		}
-		if err == nil && probe.RunId != "" {
-			req.Header.Set("User-Agent", "reprobe/"+probe.RunId)
-		}
+	if err != nil {
+		// The body is partially consumed and the run id is unknowable:
+		// fail closed instead of forwarding a corrupt request.
+		return nil, fmt.Errorf("octobus client: read request body: %w", err)
+	}
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	var probe v1.RetestRTSPWeakCredentialRequest
+	// The Connect transport negotiates the codec; decode by the
+	// content type so the run id can be bound to the User-Agent.
+	if strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {
+		err = protojson.Unmarshal(body, &probe)
+	} else {
+		err = proto.Unmarshal(body, &probe)
+	}
+	if err == nil && probe.RunId != "" {
+		req.Header.Set("User-Agent", "reprobe/"+probe.RunId)
 	}
 	return g.inner.Do(req)
 }

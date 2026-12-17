@@ -24,6 +24,7 @@ const (
 	forceName         = "force.json"
 	advisoryName      = "advisory.json"
 	reportName        = "report.md"
+	reportJSONName    = "report.json"
 	auditName         = "audit-manifest.json"
 )
 
@@ -180,6 +181,7 @@ var allowedRunRoot = map[string]bool{
 	tamperedName:      true,
 	forceName:         true,
 	reportName:        true,
+	reportJSONName:    true,
 	auditName:         true,
 }
 

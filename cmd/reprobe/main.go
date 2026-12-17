@@ -86,7 +86,7 @@ func root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printJSON(dec)
+			return printJSON(cmd, dec)
 		},
 	}
 	dispatchNext.Flags().Bool("json", true, "emit the decision as JSON (always on)")
@@ -112,7 +112,7 @@ func root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printJSON(map[string]string{"task_id": id})
+			return printJSON(cmd, map[string]string{"task_id": id})
 		},
 	}
 	enqueue.Flags().StringVar(&enqueueFile, "file", "", "task JSON file to admit")
@@ -120,10 +120,10 @@ func root() *cobra.Command {
 	task.AddCommand(enqueue)
 	cmd.AddCommand(task)
 
-	var (
-		alias  string
-		handle string
-	)
+	// Each command owns its flag variables: cobra binds parsed values into
+	// these pointers at execute time, so sharing a variable between sibling
+	// commands makes every command depend on its siblings' flag definitions.
+	var retestHandle, retestAlias string
 	retest := &cobra.Command{
 		Use:   "retest",
 		Short: "Probe one claimed task through OctoBus and seal the evidence",
@@ -133,25 +133,25 @@ func root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !app.ValidHandle(handle) {
-				return fmt.Errorf("invalid task handle %q", handle)
+			if !app.ValidHandle(retestHandle) {
+				return fmt.Errorf("invalid task handle %q", retestHandle)
 			}
 			client, err := octoBusClient()
 			if err != nil {
 				return err
 			}
-			if err := app.RunRetest(cmd.Context(), e, client, handle, alias); err != nil {
+			if err := app.RunRetest(cmd.Context(), e, client, retestHandle, retestAlias); err != nil {
 				return err
 			}
-			return printJSON(map[string]string{"status": "probed", "task_handle": handle})
+			return printJSON(cmd, map[string]string{"status": "probed", "task_handle": retestHandle})
 		},
 	}
-	retest.Flags().StringVar(&handle, "task-handle", "", "dispatcher-issued opaque task handle")
+	retest.Flags().StringVar(&retestHandle, "task-handle", "", "dispatcher-issued opaque task handle")
 	_ = retest.MarkFlagRequired("task-handle")
-	retest.Flags().StringVar(&alias, "asset-alias", "", "configured asset alias for the report")
+	retest.Flags().StringVar(&retestAlias, "asset-alias", "", "configured asset alias for the report")
 	cmd.AddCommand(retest)
 
-	var runFlag string
+	var advisoryRun string
 	advisory := &cobra.Command{Use: "advisory", Short: "Advisory staging commands"}
 	advisorySubmit := &cobra.Command{
 		Use:   "submit",
@@ -166,17 +166,18 @@ func root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := app.RunAdvisorySubmit(e, runFlag, raw); err != nil {
+			if err := app.RunAdvisorySubmit(e, advisoryRun, raw); err != nil {
 				return err
 			}
-			return printJSON(map[string]string{"status": "staged", "run_id": runFlag})
+			return printJSON(cmd, map[string]string{"status": "staged", "run_id": advisoryRun})
 		},
 	}
-	advisorySubmit.Flags().StringVar(&runFlag, "run", "", "run id to stage the advisory for")
+	advisorySubmit.Flags().StringVar(&advisoryRun, "run", "", "run id to stage the advisory for")
 	_ = advisorySubmit.MarkFlagRequired("run")
 	advisory.AddCommand(advisorySubmit)
 	cmd.AddCommand(advisory)
 
+	var finalizeRun, finalizeAlias string
 	finalize := &cobra.Command{
 		Use:   "finalize",
 		Short: "Re-verify the core, assemble the report and seal the run",
@@ -186,17 +187,18 @@ func root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := app.RunFinalize(cmd.Context(), e, runFlag, alias); err != nil {
+			if err := app.RunFinalize(cmd.Context(), e, finalizeRun, finalizeAlias); err != nil {
 				return err
 			}
-			return printJSON(map[string]string{"status": "finalized", "run_id": runFlag})
+			return printJSON(cmd, map[string]string{"status": "finalized", "run_id": finalizeRun})
 		},
 	}
-	finalize.Flags().StringVar(&runFlag, "run", "", "run id to finalize")
+	finalize.Flags().StringVar(&finalizeRun, "run", "", "run id to finalize")
 	_ = finalize.MarkFlagRequired("run")
-	finalize.Flags().StringVar(&alias, "asset-alias", "", "configured asset alias for the report")
+	finalize.Flags().StringVar(&finalizeAlias, "asset-alias", "", "configured asset alias for the report")
 	cmd.AddCommand(finalize)
 
+	var verifyRunID string
 	verifyRun := &cobra.Command{
 		Use:   "verify-run",
 		Short: "Re-check one completed run end to end",
@@ -206,13 +208,18 @@ func root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.RunVerifyRun(cmd.Context(), e, runFlag)
+			out, err := app.RunVerifyRun(cmd.Context(), e, verifyRunID)
+			if err != nil {
+				return err
+			}
+			return printJSON(cmd, json.RawMessage(out))
 		},
 	}
-	verifyRun.Flags().StringVar(&runFlag, "run", "", "run id to verify")
+	verifyRun.Flags().StringVar(&verifyRunID, "run", "", "run id to verify")
 	_ = verifyRun.MarkFlagRequired("run")
 	cmd.AddCommand(verifyRun)
 
+	var auditRun string
 	audit := &cobra.Command{Use: "audit", Short: "Host-side audit commands"}
 	auditAttach := &cobra.Command{
 		Use:   "attach",
@@ -223,10 +230,10 @@ func root() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.RunAuditAttach(cmd.Context(), e, runFlag, pendingLogFetcher{})
+			return app.RunAuditAttach(cmd.Context(), e, auditRun, pendingLogFetcher{})
 		},
 	}
-	auditAttach.Flags().StringVar(&runFlag, "run", "", "run id to attach audit logs to")
+	auditAttach.Flags().StringVar(&auditRun, "run", "", "run id to attach audit logs to")
 	_ = auditAttach.MarkFlagRequired("run")
 	audit.AddCommand(auditAttach)
 	cmd.AddCommand(audit)
@@ -275,11 +282,13 @@ func (pendingLogFetcher) Fetch(_ context.Context, _ string) ([]string, error) {
 	return nil, fmt.Errorf("octobus CLI log retrieval is provisioned in the integration task")
 }
 
-func printJSON(v any) error {
+// printJSON writes the marshaled value to the command's configured output
+// stream (default stdout) so callers can redirect it in tests.
+func printJSON(cmd *cobra.Command, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	_, err = os.Stdout.Write(append(raw, '\n'))
+	_, err = cmd.OutOrStdout().Write(append(raw, '\n'))
 	return err
 }

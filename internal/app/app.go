@@ -63,9 +63,12 @@ func (e Env) MoveTaskToFailed(handle string) error {
 	src := filepath.Join(e.TasksDir, "processing", handle+".json")
 	dst := filepath.Join(e.TasksDir, "failed", handle+".json")
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+		return fmt.Errorf("create failed dir: %w", err)
 	}
-	return os.Rename(src, dst)
+	if err := os.Rename(src, dst); err != nil {
+		return fmt.Errorf("archive task %s: %w", handle, err)
+	}
+	return nil
 }
 
 // failureRecord is the redacted failure artifact (design §11.1). It never
@@ -101,22 +104,22 @@ func (e Env) WriteFailureArtifact(taskID, runID, errorClass, at string) (string,
 	}
 	dir := filepath.Join(e.ArtifactsRoot, "failures", id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return "", fmt.Errorf("create failure dir: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, "failure-*.tmp")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("create failure record: %w", err)
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(raw); err != nil {
 		tmp.Close()
-		return "", err
+		return "", fmt.Errorf("write failure record: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return "", fmt.Errorf("close failure record: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(dir, "failure.json")); err != nil {
-		return "", err
+		return "", fmt.Errorf("commit failure record: %w", err)
 	}
 	return id, nil
 }

@@ -21,7 +21,7 @@ func RunEnqueue(env Env, raw []byte) (string, error) {
 	}
 	dir := filepath.Join(env.TasksDir, "inbox")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
+		return "", fmt.Errorf("create inbox: %w", err)
 	}
 	path := filepath.Join(dir, task.TaskID+".json")
 	// O_EXCL admits each task id exactly once; a duplicate is a caller bug.
@@ -32,11 +32,11 @@ func RunEnqueue(env Env, raw []byte) (string, error) {
 	if _, err := f.Write(raw); err != nil {
 		f.Close()
 		os.Remove(path)
-		return "", err
+		return "", fmt.Errorf("write task %s: %w", task.TaskID, err)
 	}
 	if err := f.Close(); err != nil {
 		os.Remove(path)
-		return "", err
+		return "", fmt.Errorf("commit task %s: %w", task.TaskID, err)
 	}
 	return task.TaskID, nil
 }
