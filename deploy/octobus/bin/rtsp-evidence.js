@@ -79,7 +79,11 @@ const dial = (pinnedIp, _host, port) => {
 const appendNdjson = (workdir, name) => (line) => {
   const dir = workdir && workdir.length > 0 ? workdir : '.';
   mkdirSync(dir, { recursive: true });
-  appendFileSync(path.join(dir, name), line, { encoding: 'utf8' });
+  // The service hands structured artifacts to the writer; serialize them so
+  // appendFileSync never receives a raw object (Node throws the "data
+  // argument" TypeError, which the daemon surfaces as an opaque 500).
+  const text = typeof line === 'string' ? line : JSON.stringify(line);
+  appendFileSync(path.join(dir, name), text + '\n', { encoding: 'utf8' });
 };
 
 const toGrpcError = (err) => {

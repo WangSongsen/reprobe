@@ -49,8 +49,8 @@ const REF = 'camera-001';
 // gate semantics
 // ---------------------------------------------------------------------------
 
-describe('single-probe capacity gate', () => {
-  it('allows exactly one holder and releases for reuse', () => {
+describe('single-probe capacity gate', async () => {
+  it('allows exactly one holder and releases for reuse', async () => {
     const gate = createProbeGate();
     expect(gate.isBusy()).toBe(false);
     expect(gate.acquire()).toBe(true);
@@ -148,7 +148,7 @@ describe('single-probe capacity gate', () => {
 // (SAF-004: the refused request performs no credential lookup, no DNS, no dial)
 // ---------------------------------------------------------------------------
 
-describe('gate precedes policy: zero pre-operations on refusal', () => {
+describe('gate precedes policy: zero pre-operations on refusal', async () => {
   function makeDeps() {
     class CountingCredentialMap extends Map<string, CredentialRecord> {
       readonly getCalls: string[] = [];
@@ -176,8 +176,8 @@ describe('gate precedes policy: zero pre-operations on refusal', () => {
     const firstRun = gate.run(() => firstProbe.promise);
 
     const { deps, credentials, dns, dial } = makeDeps();
-    const result = await gate.run(() =>
-      authorizeProbe(TARGET, 'docker-lab', REF, [TARGET], new Set(), deps),
+    const result = await gate.run(async () =>
+      await authorizeProbe(TARGET, 'docker-lab', REF, [TARGET], new Set(), deps),
     );
     expectBusy(result);
     // Zero pre-operations: the refused request never reached the policy layer.
@@ -189,8 +189,8 @@ describe('gate precedes policy: zero pre-operations on refusal', () => {
     firstProbe.resolve('done');
     await firstRun;
     // After the probe ends the same request shape can acquire the gate.
-    const retry = await gate.run(() =>
-      authorizeProbe(TARGET, 'docker-lab', REF, [TARGET], new Set(), deps),
+    const retry = await gate.run(async () =>
+      await authorizeProbe(TARGET, 'docker-lab', REF, [TARGET], new Set(), deps),
     );
     expect(retry.ok).toBe(true);
   });

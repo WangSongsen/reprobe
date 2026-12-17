@@ -97,7 +97,7 @@ export interface EvidenceLogLine {
 export interface EvidenceServiceDeps {
   readonly config: ServiceConfig;
   readonly gate: ProbeGate;
-  readonly resolveDns: (host: string) => string[];
+  readonly resolveDns: (host: string) => string[] | Promise<string[]>;
   // Policy checkpoint (T8 contract): authorizeProbe invokes it exactly once
   // on success and never on denial. The real transport lives in `probe`.
   readonly dial: (pinnedIp: string, host: string, port: number, path: string) => unknown;
@@ -141,7 +141,7 @@ async function executeProbe(
   // 2. Policy boundary. Every denial returns before DNS/target work except
   //    the single sanctioned resolution inside authorizeProbe.
   const target: TargetTuple = { host: request.host, port: request.port, path: request.path };
-  const outcome = authorizeProbe(
+  const outcome = await authorizeProbe(
     target,
     request.scopeId,
     request.credentialRef,

@@ -77,7 +77,7 @@ function assertNoSecrets(text: string) {
 // credential ref validation
 // ---------------------------------------------------------------------------
 
-describe('credential ref validation', () => {
+describe('credential ref validation', async () => {
   it.each(['camera-001', 'cam.era-1', 'a'])(
     'accepts valid ref %s',
     (ref) => {
@@ -93,7 +93,7 @@ describe('credential ref validation', () => {
     '',
     'x'.repeat(65),
     'bad ref!',
-  ])('rejects invalid or dangerous ref %s', (ref) => {
+  ])('rejects invalid or dangerous ref %s', async (ref) => {
     expect(isValidCredentialRef(ref)).toBe(false);
   });
 });
@@ -102,7 +102,7 @@ describe('credential ref validation', () => {
 // host / path validation
 // ---------------------------------------------------------------------------
 
-describe('host and path validation', () => {
+describe('host and path validation', async () => {
   it.each(['rtsp-weak', '8.8.8.8', '::1', 'fe80::1', 'cam-1.lab'])(
     'accepts bare hostname or IP literal %s',
     (host) => {
@@ -134,7 +134,7 @@ describe('host and path validation', () => {
     });
 });
 
-describe('IP literal detection', () => {
+describe('IP literal detection', async () => {
   it.each(['8.8.8.8', '127.0.0.1', '::1', 'fe80::1'])(
     'recognizes %s as an IP literal',
     (host) => {
@@ -154,7 +154,7 @@ describe('IP literal detection', () => {
 // special address classification (SAF-001)
 // ---------------------------------------------------------------------------
 
-describe('special address classification', () => {
+describe('special address classification', async () => {
   it.each([
     ['127.0.0.1', 'loopback'],
     ['127.8.8.8', 'loopback'],
@@ -196,15 +196,15 @@ describe('special address classification', () => {
 // DNS pinning / rebinding defense (SAF-001)
 // ---------------------------------------------------------------------------
 
-describe('DNS pinning and rebinding defense', () => {
-  it('pins the first resolved address when all addresses are authorized', () => {
+describe('DNS pinning and rebinding defense', async () => {
+  it('pins the first resolved address when all addresses are authorized', async () => {
     const result = pinAddress(['203.0.113.7', '203.0.113.8'], 'rtsp-weak', new Set());
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error('expected pin');
     expect(result.pinnedIp).toBe('203.0.113.7');
   });
 
-  it('denies loopback resolved addresses', () => {
+  it('denies loopback resolved addresses', async () => {
     const result = pinAddress(['127.0.0.1'], 'rtsp-weak', new Set());
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected denial');
@@ -212,7 +212,7 @@ describe('DNS pinning and rebinding defense', () => {
     expect(result.message).not.toContain('127.0.0.1');
   });
 
-  it('denies cloud metadata addresses even in a multi-address result (rebinding defense)', () => {
+  it('denies cloud metadata addresses even in a multi-address result (rebinding defense)', async () => {
     // A rebinding-style answer: first address public, second special.
     // All results are validated; a single special address invalidates the whole resolution.
     const result = pinAddress(
@@ -226,7 +226,7 @@ describe('DNS pinning and rebinding defense', () => {
     expect(result.message).not.toContain('169.254.169.254');
   });
 
-  it('denies private addresses unless the host is explicitly excepted (docker lab)', () => {
+  it('denies private addresses unless the host is explicitly excepted (docker lab)', async () => {
     const denied = pinAddress(['10.0.0.5'], 'rtsp-weak', new Set());
     expect(denied.ok).toBe(false);
 
@@ -236,7 +236,7 @@ describe('DNS pinning and rebinding defense', () => {
     expect(allowed.pinnedIp).toBe('10.0.0.5');
   });
 
-  it('denies IPv4-mapped loopback addresses without echoing them', () => {
+  it('denies IPv4-mapped loopback addresses without echoing them', async () => {
     const result = pinAddress(['::ffff:7f00:1'], 'rtsp-weak', new Set());
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected denial');
@@ -245,14 +245,14 @@ describe('DNS pinning and rebinding defense', () => {
     expect(result.message).not.toContain('::ffff');
   });
 
-  it('denies NAT64-translated loopback addresses (64:ff9b::/96)', () => {
+  it('denies NAT64-translated loopback addresses (64:ff9b::/96)', async () => {
     const result = pinAddress(['64:ff9b::7f00:1'], 'rtsp-weak', new Set());
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected denial');
     expect(result.code).toBe('ADDRESS_DENIED');
   });
 
-  it('denies rebinding answers mixing public and IPv4-mapped special addresses', () => {
+  it('denies rebinding answers mixing public and IPv4-mapped special addresses', async () => {
     const result = pinAddress(
       ['203.0.113.7', '::ffff:169.254.169.254'],
       'rtsp-weak',
@@ -263,7 +263,7 @@ describe('DNS pinning and rebinding defense', () => {
     expect(result.code).toBe('ADDRESS_DENIED');
   });
 
-  it('does not apply the special host exception to IP literal hosts', () => {
+  it('does not apply the special host exception to IP literal hosts', async () => {
     // special_hosts is a service-name exception (design 9.1/SAF-001):
     // even if a set somehow contains an IP literal, it must never
     // authorize one.
@@ -273,7 +273,7 @@ describe('DNS pinning and rebinding defense', () => {
     expect(result.code).toBe('ADDRESS_DENIED');
   });
 
-  it('denies empty resolution results', () => {
+  it('denies empty resolution results', async () => {
     const result = pinAddress([], 'rtsp-weak', new Set());
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected denial');
@@ -285,17 +285,17 @@ describe('DNS pinning and rebinding defense', () => {
 // HMAC fingerprints (key injected at runtime, never hardcoded)
 // ---------------------------------------------------------------------------
 
-describe('HMAC fingerprints', () => {
+describe('HMAC fingerprints', async () => {
   const FINGERPRINT_FORMAT = /^hmac-sha256:v1:[0-9a-f]{64}$/;
 
-  it('computes a deterministic target fingerprint with key id prefix', () => {
+  it('computes a deterministic target fingerprint with key id prefix', async () => {
     const a = computeTargetFingerprint(TARGET, KEY, KEY_ID);
     const b = computeTargetFingerprint(TARGET, KEY, KEY_ID);
     expect(a).toBe(b);
     expect(a).toMatch(FINGERPRINT_FORMAT);
   });
 
-  it('produces different fingerprints for different keys and different targets', () => {
+  it('produces different fingerprints for different keys and different targets', async () => {
     const base = computeTargetFingerprint(TARGET, KEY, KEY_ID);
     expect(computeTargetFingerprint(TARGET, 'other-key', KEY_ID)).not.toBe(base);
     expect(
@@ -306,7 +306,7 @@ describe('HMAC fingerprints', () => {
     ).not.toBe(base);
   });
 
-  it('computes a credential fingerprint that excludes secret values', () => {
+  it('computes a credential fingerprint that excludes secret values', async () => {
     const a = computeCredentialFingerprint(REF, CRED, KEY, KEY_ID);
     const sameUsernameDifferentPassword = computeCredentialFingerprint(
       REF,
@@ -334,7 +334,7 @@ describe('HMAC fingerprints', () => {
     expect(differentScope).not.toBe(a);
   });
 
-  it('never embeds the raw secret values in the fingerprint output', () => {
+  it('never embeds the raw secret values in the fingerprint output', async () => {
     const target = computeTargetFingerprint(TARGET, KEY, KEY_ID);
     const credential = computeCredentialFingerprint(REF, CRED, KEY, KEY_ID);
     assertNoSecrets(target);
@@ -346,20 +346,20 @@ describe('HMAC fingerprints', () => {
 // redaction boundary
 // ---------------------------------------------------------------------------
 
-describe('redaction', () => {
-  it('replaces every secret occurrence with a fixed marker', () => {
+describe('redaction', async () => {
+  it('replaces every secret occurrence with a fixed marker', async () => {
     const text = 'user operator1 password hunter2 token tok-xyz';
     const redacted = redactSecrets(text, ['operator1', 'hunter2', 'tok-xyz']);
     expect(redacted).toBe('user [REDACTED] password [REDACTED] token [REDACTED]');
     assertNoSecrets(redacted);
   });
 
-  it('replaces longest secrets first to avoid partial leakage', () => {
+  it('replaces longest secrets first to avoid partial leakage', async () => {
     const redacted = redactSecrets('hunter22', ['hunter', 'hunter2']);
     expect(redacted).toBe('[REDACTED]2');
   });
 
-  it('ignores empty secrets', () => {
+  it('ignores empty secrets', async () => {
     expect(redactSecrets('unchanged', [''])).toBe('unchanged');
   });
 });
@@ -368,11 +368,11 @@ describe('redaction', () => {
 // authorizeProbe orchestration: rejection paths with zero target requests
 // ---------------------------------------------------------------------------
 
-describe('authorizeProbe rejection paths (zero target requests)', () => {
-  it('denies an invalid credential ref before any lookup, DNS or dial', () => {
+describe('authorizeProbe rejection paths (zero target requests)', async () => {
+  it('denies an invalid credential ref before any lookup, DNS or dial', async () => {
     const { deps, credentials, dns, dial } = makeDeps();
     const outcome = expectDenied(
-      authorizeProbe(TARGET, 'docker-lab', 'bad ref!', ALLOWLIST, new Set(), deps),
+      await authorizeProbe(TARGET, 'docker-lab', 'bad ref!', ALLOWLIST, new Set(), deps),
       'CREDENTIAL_REF_INVALID',
     );
     expect(dial).not.toHaveBeenCalled();
@@ -381,11 +381,11 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('denies dangerous reserved refs before any lookup, DNS or dial', () => {
+  it('denies dangerous reserved refs before any lookup, DNS or dial', async () => {
     for (const ref of ['__proto__', 'constructor', 'prototype']) {
       const { deps, credentials, dns, dial } = makeDeps();
       const outcome = expectDenied(
-        authorizeProbe(TARGET, 'docker-lab', ref, ALLOWLIST, new Set(), deps),
+        await authorizeProbe(TARGET, 'docker-lab', ref, ALLOWLIST, new Set(), deps),
         'CREDENTIAL_REF_INVALID',
       );
       expect(dial).not.toHaveBeenCalled();
@@ -397,10 +397,10 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
 
   it.each(['bad\nref', 'bad\rref', 'bad\x00ref', 'bad\x1fref'])(
     'strips control characters from the invalid-ref denial message (%s)',
-    (ref) => {
+    async (ref) => {
       const { deps, credentials, dns, dial } = makeDeps();
       const outcome = expectDenied(
-        authorizeProbe(TARGET, 'docker-lab', ref, ALLOWLIST, new Set(), deps),
+        await authorizeProbe(TARGET, 'docker-lab', ref, ALLOWLIST, new Set(), deps),
         'CREDENTIAL_REF_INVALID',
       );
       expect(outcome.message).not.toMatch(/[\u0000-\u001f\u007f]/);
@@ -410,10 +410,10 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     },
   );
 
-  it('denies an unknown ref without echoing the available ref list', () => {
+  it('denies an unknown ref without echoing the available ref list', async () => {
     const { deps, credentials, dns, dial } = makeDeps();
     const outcome = expectDenied(
-      authorizeProbe(TARGET, 'docker-lab', 'ghost-001', ALLOWLIST, new Set(), deps),
+      await authorizeProbe(TARGET, 'docker-lab', 'ghost-001', ALLOWLIST, new Set(), deps),
       'CREDENTIAL_NOT_FOUND',
     );
     expect(credentials.getCalls).toEqual(['ghost-001']);
@@ -424,9 +424,9 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('resolves refs through Map semantics without prototype chain hits', () => {
+  it('resolves refs through Map semantics without prototype chain hits', async () => {
     const { deps, credentials, dns, dial } = makeDeps();
-    const outcome = authorizeProbe(
+    const outcome = await authorizeProbe(
       TARGET,
       'docker-lab',
       'toString',
@@ -450,10 +450,10 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     { name: 'path', target: { ...TARGET, path: '/other' }, scopeId: 'docker-lab' },
   ])(
     'denies credential-target binding mismatch on $name with zero target ops (SAF-002)',
-    ({ target, scopeId }) => {
+    async ({ target, scopeId }) => {
       const { deps, credentials, dns, dial } = makeDeps();
       const outcome = expectDenied(
-        authorizeProbe(target, scopeId, REF, ALLOWLIST, new Set(), deps),
+        await authorizeProbe(target, scopeId, REF, ALLOWLIST, new Set(), deps),
         'CREDENTIAL_TARGET_MISMATCH',
       );
       expect(credentials.getCalls).toEqual([REF]);
@@ -464,11 +464,11 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     },
   );
 
-  it('denies an invalid host before any DNS or dial', () => {
+  it('denies an invalid host before any DNS or dial', async () => {
     const { deps, credentials, dns, dial } = makeDeps();
     const target = { ...TARGET, host: 'user:pass@host' };
     const outcome = expectDenied(
-      authorizeProbe(target, 'docker-lab', REF, [target], new Set(), deps),
+      await authorizeProbe(target, 'docker-lab', REF, [target], new Set(), deps),
       'HOST_INVALID',
     );
     expect(credentials.getCalls).toHaveLength(0);
@@ -477,11 +477,11 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('denies an invalid path before any DNS or dial', () => {
+  it('denies an invalid path before any DNS or dial', async () => {
     const { deps, credentials, dns, dial } = makeDeps();
     const target = { ...TARGET, path: 'no-leading-slash' };
     const outcome = expectDenied(
-      authorizeProbe(target, 'docker-lab', REF, [target], new Set(), deps),
+      await authorizeProbe(target, 'docker-lab', REF, [target], new Set(), deps),
       'PATH_INVALID',
     );
     expect(credentials.getCalls).toHaveLength(0);
@@ -490,10 +490,10 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('denies a target not in the allowlist before any DNS or dial (SAF-001)', () => {
+  it('denies a target not in the allowlist before any DNS or dial (SAF-001)', async () => {
     const { deps, credentials, dns, dial } = makeDeps();
     const outcome = expectDenied(
-      authorizeProbe(TARGET, 'docker-lab', REF, [], new Set(), deps),
+      await authorizeProbe(TARGET, 'docker-lab', REF, [], new Set(), deps),
       'ALLOWLIST_DENIED',
     );
     expect(credentials.getCalls).toEqual([REF]);
@@ -503,10 +503,10 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('denies when the single DNS resolution yields a special address', () => {
+  it('denies when the single DNS resolution yields a special address', async () => {
     const { deps, dns, dial } = makeDeps({ dns: ['127.0.0.1'] });
     const outcome = expectDenied(
-      authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
+      await authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
       'ADDRESS_DENIED',
     );
     expect(dns).toHaveBeenCalledTimes(1);
@@ -515,12 +515,12 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('denies rebinding-style resolutions that mix public and special addresses', () => {
+  it('denies rebinding-style resolutions that mix public and special addresses', async () => {
     const { deps, dns, dial } = makeDeps({
       dns: ['203.0.113.7', '169.254.169.254'],
     });
     const outcome = expectDenied(
-      authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
+      await authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
       'ADDRESS_DENIED',
     );
     expect(dns).toHaveBeenCalledTimes(1);
@@ -528,12 +528,12 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('denies IPv4-mapped special DNS answers with zero dials', () => {
+  it('denies IPv4-mapped special DNS answers with zero dials', async () => {
     // A rebinding-style AAAA answer in IPv4-mapped spelling: the kernel
     // dials the embedded IPv4 via v4-mapped semantics.
     const { deps, dns, dial } = makeDeps({ dns: ['::ffff:7f00:1'] });
     const outcome = expectDenied(
-      authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
+      await authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
       'ADDRESS_DENIED',
     );
     expect(dns).toHaveBeenCalledTimes(1);
@@ -541,17 +541,17 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
     assertNoSecrets(JSON.stringify(outcome));
   });
 
-  it('denies private resolved addresses without a declared host exception', () => {
+  it('denies private resolved addresses without a declared host exception', async () => {
     const { deps, dns, dial } = makeDeps({ dns: ['10.0.0.5'] });
     const outcome = expectDenied(
-      authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
+      await authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps),
       'ADDRESS_DENIED',
     );
     expect(dns).toHaveBeenCalledTimes(1);
     expect(dial).not.toHaveBeenCalled();
   });
 
-  it('handles IP literal targets without any DNS resolution', () => {
+  it('handles IP literal targets without any DNS resolution', async () => {
     // Loopback literal: denied with zero DNS and zero dial.
     const loopbackTarget = { host: '127.0.0.1', port: 8554, path: '/stream' };
     const loopbackCred = {
@@ -562,7 +562,7 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
       credentials: new CountingCredentialMap([[REF, loopbackCred]]),
     });
     const denied = expectDenied(
-      authorizeProbe(
+      await authorizeProbe(
         loopbackTarget,
         'docker-lab',
         REF,
@@ -582,10 +582,10 @@ describe('authorizeProbe rejection paths (zero target requests)', () => {
 // authorizeProbe success path
 // ---------------------------------------------------------------------------
 
-describe('authorizeProbe success path', () => {
-  it('authorizes a fully bound target and dials the pinned IP exactly once', () => {
+describe('authorizeProbe success path', async () => {
+  it('authorizes a fully bound target and dials the pinned IP exactly once', async () => {
     const { deps, credentials, dns, dial } = makeDeps();
-    const outcome = authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps);
+    const outcome = await authorizeProbe(TARGET, 'docker-lab', REF, ALLOWLIST, new Set(), deps);
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) throw new Error('expected success');
     expect(outcome.credential).toBe(CRED);
@@ -603,9 +603,9 @@ describe('authorizeProbe success path', () => {
     expect(JSON.stringify(outcome)).toContain('hmac-sha256:v1:');
   });
 
-  it('resolves the hostname exactly once and connects the pinned IP for docker lab private nets', () => {
+  it('resolves the hostname exactly once and connects the pinned IP for docker lab private nets', async () => {
     const { deps, dns, dial } = makeDeps({ dns: ['10.0.0.5'] });
-    const outcome = authorizeProbe(
+    const outcome = await authorizeProbe(
       TARGET,
       'docker-lab',
       REF,
@@ -621,13 +621,13 @@ describe('authorizeProbe success path', () => {
     expect(dial).toHaveBeenCalledWith('10.0.0.5', 'rtsp-weak', 8554, '/stream');
   });
 
-  it('dials IP literal targets directly with the literal as the pinned IP', () => {
+  it('dials IP literal targets directly with the literal as the pinned IP', async () => {
     const target = { host: '8.8.8.8', port: 8554, path: '/stream' };
     const cred = { ...CRED, target };
     const { deps, dns, dial } = makeDeps({
       credentials: new CountingCredentialMap([[REF, cred]]),
     });
-    const outcome = authorizeProbe(target, 'docker-lab', REF, [target], new Set(), deps);
+    const outcome = await authorizeProbe(target, 'docker-lab', REF, [target], new Set(), deps);
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) throw new Error('expected success');
     expect(outcome.pinnedIp).toBe('8.8.8.8');

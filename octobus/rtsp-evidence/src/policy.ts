@@ -285,7 +285,7 @@ export function redactSecrets(text: string, secrets: Iterable<string>): string {
 
 export interface AuthorizeDeps {
   readonly credentials: ReadonlyMap<string, CredentialRecord>;
-  readonly resolveDns: (host: string) => string[];
+  readonly resolveDns: (host: string) => string[] | Promise<string[]>;
   readonly dial: (pinnedIp: string, host: string, port: number, path: string) => unknown;
   readonly fingerprintKey: string;
   readonly fingerprintKeyId: string;
@@ -319,14 +319,14 @@ export function displayRef(ref: string): string {
   return /^[A-Za-z0-9._-]+$/.test(ref) ? ref : '<invalid>';
 }
 
-export function authorizeProbe(
+export async function authorizeProbe(
   target: TargetTuple,
   scopeId: string,
   credentialRef: string,
   allowlist: readonly TargetTuple[],
   specialHosts: ReadonlySet<string>,
   deps: AuthorizeDeps,
-): AuthorizeOutcome {
+): Promise<AuthorizeOutcome> {
   // 1. Credential ref syntax, before any lookup.
   if (!isValidCredentialRef(credentialRef)) {
     // displayRef first: this branch runs before syntax validation, so the
@@ -404,8 +404,10 @@ export function authorizeProbe(
     };
   }
 
-  // 6. Resolve exactly once and pin (rebinding defense).
-  const resolved = isIpLiteral(target.host) ? [target.host] : deps.resolveDns(target.host);
+  // 6. Resolve exactly once and pin (rebinding defense). The real transport
+  // injects an async resolver (node:dns/promises); await it even though the
+  // unit-test fakes are synchronous — awaiting a plain array is a no-op.
+  const resolved = isIpLiteral(target.host) ? [target.host] : await deps.resolveDns(target.host);
   const pinned = pinAddress(resolved, target.host, specialHosts);
   if (!pinned.ok) {
     return {
