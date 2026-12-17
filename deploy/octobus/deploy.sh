@@ -62,10 +62,12 @@ METHOD_FULL="reprobe.v1.RTSPEvidenceService/RetestRTSPWeakCredential"
 
 # Audit evidence (access.log, instance state) must survive reboots: macOS
 # clears ${TMPDIR} on restart, so the data dir default lives under $HOME.
-# Override with OCTOBUS_DATA_DIR. The stage dir stays in ${TMPDIR}: it is
+# Override with OCTOBUS_DATA_DIR. The stage dir also lives under the data
+# dir: sandboxed callers (CI, agent shells) are denied ${TMPDIR}/TemporaryItems
+# on macOS, which breaks daemon-side package reads during import. The stage is
 # rebuilt from repo sources on every run and needs no persistence.
 DATA_DIR="${OCTOBUS_DATA_DIR:-$HOME/.reprobe/octobus-data}"
-STAGE_ROOT="${OCTOBUS_STAGE_DIR:-${TMPDIR:-/tmp}/reprobe-octobus-stage}"
+STAGE_ROOT="${OCTOBUS_STAGE_DIR:-$DATA_DIR/stage}"
 STAGE_PKG="$STAGE_ROOT/$SERVICE_ID"
 
 CONFIG_FILE="$DEPLOY_DIR/config.json"
@@ -220,6 +222,14 @@ octo service import "$SERVICE_ID" "$STAGE_PKG" --build never --offline \
 # ---------------------------------------------------------------------------
 
 if octo_exists instance get "$INSTANCE_ID"; then
+  echo "deploy.sh: instance $INSTANCE_ID already exists; verifying runtime mode"
+  # The single long-running instance is the concurrency gate invariant
+  # (design §5.2): a drifted instance (on-demand, scale-to-zero or a
+  # recreated replica) must fail the deploy, never be silently reused.
+  # instance get renders JSON: match the quoted RuntimeMode value.
+  if ! octo instance get "$INSTANCE_ID" | grep -qF '"long-running"'; then
+    die "$EXIT_DEPLOY" "instance $INSTANCE_ID exists but is not long-running; refusing to continue on a drifted instance (design §5.2). Inspect and remove it manually."
+  fi
   echo "deploy.sh: instance $INSTANCE_ID already exists; updating config and secret"
   octo instance update-config "$INSTANCE_ID" --config "$CONFIG_FILE" \
     || die "$EXIT_DEPLOY" "instance update-config failed"
@@ -248,7 +258,10 @@ if ! octo_exists capset get "$CAPSET_ID"; then
     || die "$EXIT_DEPLOY" "capset create failed"
 fi
 
-if ! octo capset list-instances "$CAPSET_ID" 2>/dev/null | exact_field "$INSTANCE_ID"; then
+# list-instances renders JSON: match the quoted InstanceID value so a
+# redeploy recognizes the existing membership instead of re-adding and
+# tripping the daemon's UNIQUE constraint.
+if ! octo capset list-instances "$CAPSET_ID" 2>/dev/null | grep -qF "\"InstanceID\": \"$INSTANCE_ID\""; then
   echo "deploy.sh: adding instance $INSTANCE_ID to capset $CAPSET_ID (no all-methods)"
   octo capset add-instance "$CAPSET_ID" "$INSTANCE_ID" --no-all-methods \
     || die "$EXIT_DEPLOY" "capset add-instance failed"
@@ -257,26 +270,24 @@ fi
 # Select the exact method and unselect everything else: the capset must never
 # drift to a broader exposure across redeploys.
 echo "deploy.sh: enforcing minimal capset exposure (exactly $METHOD_FULL)"
-METHODS_OUT="$(octo capset list-methods "$CAPSET_ID" "$INSTANCE_ID")"
-if ! printf '%s' "$METHODS_OUT" | grep -qF "$METHOD_FULL"; then
+# The daemon lists methods as JSON ("methods": [...] or null), one CAPSET
+# argument; select/unselect take CAPSET INSTANCE METHOD (verified against
+# the pinned daemon binary).
+METHODS_JSON="$(octo capset list-methods "$CAPSET_ID")"
+if ! printf '%s' "$METHODS_JSON" | grep -qF "$METHOD_FULL"; then
   octo capset select-method "$CAPSET_ID" "$INSTANCE_ID" "$METHOD_FULL" \
     || die "$EXIT_DEPLOY" "capset select-method failed"
+  METHODS_JSON="$(octo capset list-methods "$CAPSET_ID")"
 fi
-# Parse method tokens out of the list output. Header lines (e.g. a
-# "SERVICE/METHOD" table header) must never be mistaken for a selected
-# method: gRPC method names always carry lowercase letters, so all-uppercase
-# tokens are header fragments and are dropped before the unselect loop.
-OTHER_METHODS="$(printf '%s' "$METHODS_OUT" \
-  | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_]+' \
-  | grep -E '[a-z]' \
-  | grep -vF "$METHOD_FULL" || true)"
+OTHER_METHODS="$(printf '%s' "$METHODS_JSON" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("\n".join(m for m in (d.get("methods") or []) if m != sys.argv[1]))' "$METHOD_FULL" 2>/dev/null || true)"
 for other in $OTHER_METHODS; do
   echo "deploy.sh: unselecting unexpected method $other"
   if ! octo capset unselect-method "$CAPSET_ID" "$INSTANCE_ID" "$other"; then
     # Idempotent tolerance: the unselect is only fatal when the method is
     # still selected afterwards. A stale token or an already-unselected
     # method must not fail a re-deploy.
-    if octo capset list-methods "$CAPSET_ID" "$INSTANCE_ID" | grep -qF "$other"; then
+    if octo capset list-methods "$CAPSET_ID" | grep -qF "$other"; then
       die "$EXIT_DEPLOY" "capset unselect-method $other failed and the method is still selected"
     fi
     echo "deploy.sh: unselect-method $other failed but the method is no longer selected (idempotent no-op)"
@@ -287,20 +298,24 @@ done
 # Capset token (never committed; temp file outside the repository)
 # ---------------------------------------------------------------------------
 
-if ! octo capset list-tokens "$CAPSET_ID" 2>/dev/null | exact_field "$TOKEN_ID"; then
-  echo "deploy.sh: provisioning capset token $TOKEN_ID"
-  TOKEN_TMP="$(mktemp "${TMPDIR:-/tmp}/reprobe-capset-token.XXXXXX")"
-  trap 'rm -f "$TOKEN_TMP"' EXIT
-  printf '%s' "$CAPSET_TOKEN" > "$TOKEN_TMP"
-  chmod 600 "$TOKEN_TMP"
-  octo capset add-token "$CAPSET_ID" "$TOKEN_ID" \
-    --name "reprobe CLI token" --token-file "$TOKEN_TMP" \
-    || die "$EXIT_DEPLOY" "capset add-token failed"
-  rm -f "$TOKEN_TMP"
-  trap - EXIT
-else
+# list-tokens masks token values and the daemon has no get-token, so
+# existence is probed by provisioning: the UNIQUE(capset_id, id) constraint
+# means the token id already exists, which is exactly the idempotent case.
+echo "deploy.sh: provisioning capset token $TOKEN_ID (idempotent)"
+TOKEN_TMP="$(mktemp "${TMPDIR:-/tmp}/reprobe-capset-token.XXXXXX")"
+trap 'rm -f "$TOKEN_TMP"' EXIT
+printf '%s' "$CAPSET_TOKEN" > "$TOKEN_TMP"
+chmod 600 "$TOKEN_TMP"
+if octo capset add-token "$CAPSET_ID" "$TOKEN_ID" \
+  --name "reprobe CLI token" --token-file "$TOKEN_TMP" 2>"$TOKEN_TMP.err"; then
+  echo "deploy.sh: provisioned capset token $TOKEN_ID"
+elif grep -q "UNIQUE constraint" "$TOKEN_TMP.err"; then
   echo "deploy.sh: capset token $TOKEN_ID already provisioned (rotate by adding a new token id)"
+else
+  die "$EXIT_DEPLOY" "capset add-token failed: $(tail -1 "$TOKEN_TMP.err")"
 fi
+rm -f "$TOKEN_TMP" "$TOKEN_TMP.err"
+trap - EXIT
 
 # ---------------------------------------------------------------------------
 # Verification
