@@ -21,8 +21,10 @@ deploy/octobus-review/stage.sh /absolute/path/to/new/evidence-review-stage
 This creates a new directory containing the Node service, its locked runtime
 dependencies, protobuf schema, Go worker and pinned fixtures. The stage
 command does not connect to a daemon. OctoBus v0.11.0 needs `node` and
-`protoc` on the daemon's PATH for import and execution. The service worker
-executes a local Go binary and requires that the instance runtime allow it.
+`protoc` on the daemon's PATH for import and execution. OctoBus v0.11.0
+with `--runtime-hardening=node` blocks the subprocess used to invoke the
+Go worker. For a hardened existing daemon, use the separate disposable
+local profile below.
 
 ## Import into an existing daemon
 

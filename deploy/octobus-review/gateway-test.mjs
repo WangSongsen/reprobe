@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
+assert.equal(process.env.OCTOBUS_ADMIN_TOKEN, undefined);
+assert.equal(process.env.OCTOBUS_BOOTSTRAP_ADMIN_TOKEN, undefined);
+
 const method = 'reprobereview.v1.EvidenceReviewService/Review';
 const endpoint = `http://${process.env.REPROBE_REVIEW_ADDR}/capsets/evidence-review/connect/evidence-review/${method}`;
 const token = (await readFile(process.env.REPROBE_REVIEW_TOKEN_FILE, 'utf8')).trim();
