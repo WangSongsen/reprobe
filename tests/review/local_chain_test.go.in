@@ -1,0 +1,361 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/chaitin/agent-compose/pkg/agentcompose/adapters"
+	"github.com/chaitin/agent-compose/pkg/execution"
+	domain "github.com/chaitin/agent-compose/pkg/model"
+	"github.com/chaitin/agent-compose/pkg/schedulers"
+	"github.com/chaitin/agent-compose/pkg/storage/configstore"
+	v2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
+	"github.com/samber/do/v2"
+)
+
+//go:embed reprobe_review_scheduler.js
+var evidenceReviewScript string
+
+var evidenceReviewCase = flag.String("case", "", "fixture case: clean, tampered or empty")
+
+const evidenceReviewAdvisory = "Synthetic fixture reviewed. Preserve the deterministic verdict."
+
+type evidenceReviewRequest struct {
+	RunID      string `json:"runId"`
+	EvidenceID string `json:"evidenceId"`
+}
+
+type evidenceReviewResult struct {
+	evidenceReviewRequest
+	EvidenceRunID    string   `json:"evidenceRunId"`
+	Verdict          string   `json:"verdict"`
+	ReasonCode       string   `json:"reasonCode"`
+	EvidenceRefs     []string `json:"evidenceRefs"`
+	RuleIDs          []string `json:"ruleIds"`
+	KnowledgeVersion string   `json:"knowledgeVersion"`
+	Synthetic        bool     `json:"synthetic"`
+}
+
+type evidenceReviewGatewayRecord struct {
+	evidenceReviewRequest
+	CorrelationID string `json:"correlationId"`
+	HTTPStatus    int    `json:"httpStatus"`
+	Code          string `json:"code,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+type evidenceReviewReport struct {
+	RunID    string                `json:"runId"`
+	Status   string                `json:"status"`
+	Reason   string                `json:"reason,omitempty"`
+	Review   *evidenceReviewResult `json:"review,omitempty"`
+	Advisory string                `json:"advisory,omitempty"`
+}
+
+const evidenceReviewPath = "/capsets/evidence-review/connect/evidence-review/reprobereview.v1.EvidenceReviewService/Review"
+
+type evidenceReviewRuntime struct {
+	*runLogPublicE2ERuntime
+	endpoint string
+	token    string
+}
+
+func (r *evidenceReviewRuntime) ForDriver(string) (adapters.SandboxRuntime, error) { return r, nil }
+
+func (r *evidenceReviewRuntime) ForSession(*domain.Sandbox) (adapters.SandboxRuntime, error) {
+	return r, nil
+}
+
+func (r *evidenceReviewRuntime) Exec(ctx context.Context, s *domain.Sandbox, state domain.VMState, spec domain.ExecSpec) (domain.ExecResult, error) {
+	return r.ExecStream(ctx, s, state, spec, nil)
+}
+
+// The fixture guest maps one fixed command to the disposable gateway. The
+// requested executable, paths and environment are never run by the host.
+func (r *evidenceReviewRuntime) ExecStream(ctx context.Context, s *domain.Sandbox, _ domain.VMState, spec domain.ExecSpec, stream domain.ExecStreamWriter) (domain.ExecResult, error) {
+	raw, err := runLogPublicE2EGuestFile(s, strings.Join(spec.Args, " "), "--request-file")
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	var guest execution.RuntimeCommandRequest
+	if err := json.Unmarshal([]byte(raw), &guest); err != nil {
+		return domain.ExecResult{}, err
+	}
+	if guest.Mode != "exec" || guest.Command != "reprobe-review-fixture" || len(guest.Args) != 2 ||
+		!evidenceReviewRunIDPattern.MatchString(guest.Args[0]) || guest.Args[1] != "bundle-01" || r.endpoint == "" {
+		return domain.ExecResult{}, fmt.Errorf("unexpected review fixture request")
+	}
+	input := evidenceReviewRequest{RunID: guest.Args[0], EvidenceID: guest.Args[1]}
+	body, err := json.Marshal(input)
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+r.token)
+	req.Header.Set("X-Correlation-ID", input.RunID)
+	client := &http.Client{
+		Timeout:       6 * time.Second,
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	defer resp.Body.Close()
+	output, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	if len(output) > 4096 || !json.Valid(output) {
+		return domain.ExecResult{}, fmt.Errorf("invalid gateway output")
+	}
+	record := evidenceReviewGatewayRecord{
+		evidenceReviewRequest: input, CorrelationID: req.Header.Get("X-Correlation-ID"), HTTPStatus: resp.StatusCode,
+	}
+	if resp.StatusCode != http.StatusOK {
+		var rejection struct {
+			Code    string
+			Message string
+		}
+		if err := json.Unmarshal(output, &rejection); err != nil {
+			return domain.ExecResult{}, err
+		}
+		record.Code, record.Reason = rejection.Code, rejection.Message
+	}
+	audit, err := json.Marshal(record)
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	payload, err := json.Marshal(domain.RuntimeCommandResult{Stdout: string(audit), Output: string(output), Success: true})
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	wire := string(audit) + "\n" + execution.CommandResultPrefix + string(payload) + "\n"
+	if stream != nil {
+		stream(domain.ExecChunk{Text: wire, Stream: domain.StdioStdout})
+	}
+	return domain.ExecResult{Stdout: wire, Output: wire, Success: true}, nil
+}
+
+var evidenceReviewRunIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+func evidenceReviewGuest(t *testing.T, mode string) *evidenceReviewRuntime {
+	t.Helper()
+	r := &evidenceReviewRuntime{runLogPublicE2ERuntime: &runLogPublicE2ERuntime{alive: make(map[string]bool)}}
+	if mode == "empty" {
+		return r
+	}
+	addr := os.Getenv("REPROBE_REVIEW_ADDR")
+	if !regexp.MustCompile(`^127\.0\.0\.1:[0-9]+$`).MatchString(addr) {
+		t.Fatal("missing disposable IPv4 loopback gateway")
+	}
+	token, err := os.ReadFile(os.Getenv("REPROBE_REVIEW_TOKEN_FILE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.endpoint, r.token = "http://"+addr+evidenceReviewPath, strings.TrimSpace(string(token))
+	if r.token == "" {
+		t.Fatal("empty disposable gateway token")
+	}
+	return r
+}
+
+func TestReprobeReviewChain(t *testing.T) {
+	mode := *evidenceReviewCase
+	if mode != "clean" && mode != "tampered" && mode != "empty" {
+		t.Fatal("use the repository local-chain.sh launcher")
+	}
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		t.Fatal(err)
+	}
+	runID := "review-" + hex.EncodeToString(nonce[:])
+	input := evidenceReviewRequest{RunID: runID}
+	if mode != "empty" {
+		input.EvidenceID = "bundle-01"
+	}
+	wantReview := evidenceReviewResult{
+		evidenceReviewRequest: input, EvidenceRunID: "run-01", Verdict: "confirmed",
+		ReasonCode: "HISTORICAL_ACCEPTED_CONTROL_REJECTED", EvidenceRefs: []string{"ev-a", "ev-h", "ev-n"},
+		RuleIDs: []string{"RTSP-AUTH-002"}, KnowledgeVersion: "1.0.0", Synthetic: true,
+	}
+	promptJSON, err := json.Marshal(wantReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := "Give advisory text only for this synthetic review.\n" + string(promptJSON)
+	var modelCalls atomic.Int32
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modelCalls.Add(1)
+		var req struct {
+			Model    string
+			Messages []struct {
+				Role    string
+				Content string
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || mode != "clean" ||
+			r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" ||
+			req.Model != "synthetic" || r.Header.Get("Authorization") != "Bearer local-only" ||
+			len(req.Messages) != 1 || req.Messages[0].Role != "user" || req.Messages[0].Content != prompt {
+			t.Errorf("unexpected model request for %s: %s %s decoded=%+v err=%v", mode, r.Method, r.URL.Path, req, err)
+			http.Error(w, "unexpected model request or payload", http.StatusBadRequest)
+			return
+		}
+		t.Logf("synthetic advisory input: %s", string(promptJSON))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"fixture-response","object":"chat.completion","model":"synthetic","choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, evidenceReviewAdvisory)
+	}))
+	t.Cleanup(model.Close)
+	for _, pair := range os.Environ() {
+		name, _, _ := strings.Cut(pair, "=")
+		for _, prefix := range []string{"OPENAI_", "ANTHROPIC_", "LLM_", "CLAUDE_"} {
+			if strings.HasPrefix(name, prefix) {
+				t.Setenv(name, "")
+			}
+		}
+	}
+	t.Setenv("LLM_UPSTREAM_PROBE", "false")
+	t.Setenv("LLM_API_PROTOCOL", "chat_completions")
+	t.Setenv("LLM_MODEL", "synthetic")
+	runtime := evidenceReviewGuest(t, mode)
+	s := newPublicE2EService(t, runtime)
+	s.config.LLMAPIEndpoint, s.config.LLMAPIKey = model.URL+"/v1", "local-only"
+	if err := loadLLMConfig(s.ctx, s.config, do.MustInvoke[*configstore.ConfigStore](s.di)); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(s.root, "review-fixture")
+	writeSkillsPublicE2EFile(t, filepath.Join(root, "workspace", "README.md"), "synthetic evidence review fixture")
+	tickInput, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.apply(t, &v2.ProjectSpec{Name: "review-fixture", Agents: []*v2.AgentSpec{{
+		Name: "worker", Provider: "codex", Image: "guest:e2e",
+		Workspace: &v2.WorkspaceSpec{Provider: "file", Path: "./workspace"},
+		Scheduler: &v2.SchedulerSpec{Enabled: true, Script: "const TICK = " + string(tickInput) + ";\n" + evidenceReviewScript},
+	}}}, root)
+	project := &v2.ProjectRef{Selector: &v2.ProjectRef_ProjectId{ProjectId: id}}
+	start := time.Now()
+	do.MustInvoke[*schedulers.Controller](s.di).Start()
+	run := waitForEvidenceReview(t, s, project)
+	elapsed := run.GetStartedAt().AsTime().Sub(start)
+	if run.GetTriggerKind() != v2.TriggerKind_TRIGGER_KIND_INTERVAL || run.GetTriggerSource() != "interval:1000" ||
+		run.GetStatus() != v2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_SUCCEEDED {
+		t.Fatalf("unexpected native timer run: %v", run)
+	}
+
+	events, err := s.projects.ListProjectSchedulerEvents(s.ctx, connect.NewRequest(&v2.ListProjectSchedulerEventsRequest{Project: project, AgentName: "worker", Limit: 100}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gatewayLog string
+	var commands, completedLLM, calls int32
+	wantReport := evidenceReviewReport{RunID: runID, Status: "empty"}
+	wantGateway := evidenceReviewGatewayRecord{evidenceReviewRequest: input, CorrelationID: runID}
+	switch mode {
+	case "clean":
+		commands, completedLLM, calls = 1, 1, 1
+		wantGateway.HTTPStatus = 200
+		wantReport = evidenceReviewReport{RunID: runID, Status: "reviewed", Review: &wantReview, Advisory: evidenceReviewAdvisory}
+	case "tampered":
+		commands = 1
+		wantGateway.HTTPStatus, wantGateway.Code, wantGateway.Reason = 400, "failed_precondition", "FIXTURE_INTEGRITY"
+		wantReport = evidenceReviewReport{RunID: runID, Status: "rejected", Reason: "FIXTURE_INTEGRITY"}
+	}
+	if modelCalls.Load() != calls {
+		t.Fatalf("model calls=%d, want %d for %s", modelCalls.Load(), calls, mode)
+	}
+	for _, event := range events.Msg.GetEvents() {
+		if event.GetRunId() != run.GetRunId() {
+			continue
+		}
+		switch {
+		case event.GetType() == "scheduler.command.completed":
+			commands--
+			if event.GetLinkedCellId() == "" || event.GetLinkedSandboxId() == "" {
+				t.Fatal("missing gateway invocation log links")
+			}
+			_, gatewayLog = s.followRunLog(t, &v2.FollowRunLogsRequest{SchedulerRunId: run.GetRunId(), CellId: event.GetLinkedCellId()})
+		case event.GetType() == "scheduler.llm.completed":
+			completedLLM--
+		case strings.HasPrefix(event.GetType(), "scheduler.agent"), event.GetType() == "scheduler.llm.failed":
+			t.Fatalf("unexpected event %s", event.GetType())
+		}
+	}
+	if commands != 0 || completedLLM != 0 {
+		t.Fatalf("missing or extra chain events: command remainder=%d LLM remainder=%d", commands, completedLLM)
+	}
+	if mode != "empty" {
+		var record evidenceReviewGatewayRecord
+		if err := json.Unmarshal([]byte(gatewayLog), &record); err != nil || !reflect.DeepEqual(record, wantGateway) {
+			t.Fatalf("gateway request/response audit mismatch: got %q, want %+v: %v", gatewayLog, wantGateway, err)
+		}
+		t.Logf("gateway audit: %s", strings.TrimSpace(gatewayLog))
+	}
+	children, err := s.runs.ListRuns(s.ctx, connect.NewRequest(&v2.ListRunsRequest{ProjectId: id, SchedulerRunId: run.GetRunId(), Limit: 100}))
+	if err != nil || len(children.Msg.GetRuns()) != 0 {
+		t.Fatalf("unexpected child runs: %v (%v)", children, err)
+	}
+	assertEvidenceReviewReport(t, run.GetResultJson(), wantReport)
+	t.Logf("timer=%s elapsed=%s schedulerRunId=%s modelCalls=%d report=%s", run.GetTriggerSource(), elapsed.Round(time.Millisecond), run.GetRunId(), modelCalls.Load(), run.GetResultJson())
+}
+
+func assertEvidenceReviewReport(t *testing.T, result string, want evidenceReviewReport) {
+	t.Helper()
+	var got evidenceReviewReport
+	decoder := json.NewDecoder(strings.NewReader(result))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&got); err != nil || !reflect.DeepEqual(got, want) || decoder.Decode(&struct{}{}) != io.EOF {
+		t.Fatalf("persisted report mismatch: got %q, want %+v: %v", result, want, err)
+	}
+}
+
+func waitForEvidenceReview(t *testing.T, s skillsPublicE2EService, project *v2.ProjectRef) *v2.SchedulerRun {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(75 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		res, err := s.projects.ListSchedulerRuns(ctx, connect.NewRequest(&v2.ListSchedulerRunsRequest{
+			Project: project, AgentName: "worker", TriggerId: "tick", Limit: 1,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range res.Msg.GetRuns() {
+			if run.GetCompletedAt() != nil {
+				return run
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no completed native timer run: %v", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
