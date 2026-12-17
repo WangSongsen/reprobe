@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/chaitin/agent-compose/pkg/schedulers"
 	"github.com/chaitin/agent-compose/pkg/storage/configstore"
 	v2 "github.com/chaitin/agent-compose/proto/agentcompose/v2"
 	"github.com/samber/do/v2"
@@ -52,54 +54,85 @@ func TestReprobeScheduler(t *testing.T) {
 		return n
 	}
 	for _, tc := range []struct {
-		name string
-		want int
-	}{{"control", 0}, {"empty", 0}, {"work", 1}} {
+		name   string
+		output string
+		want   int
+		timer  bool
+	}{
+		{name: "control", output: "control"},
+		{name: "manual-empty", output: "empty"},
+		{name: "manual-skipped", output: "skipped"},
+		{name: "manual-unavailable", output: "unavailable"},
+		{name: "work", output: "work", want: 1},
+		{name: "interval-empty", output: "empty", timer: true},
+	} {
+		interval := 10 * time.Minute
+		if tc.timer {
+			interval = time.Minute
+		}
 		script := fmt.Sprintf(`
         scheduler.interval("tick", function () {
             const result = scheduler.shell("printf %s", { sandboxPolicy: "sticky" });
             if (!result.success) throw new Error("dispatcher failed");
             if (result.output.startsWith("control")) return scheduler.llm("positive control");
-            if (result.output.startsWith("empty")) return "idle";
+            if (["empty", "skipped", "unavailable"].some(status => result.output.startsWith(status))) return "idle";
             if (!result.output.startsWith("work")) throw new Error("bad dispatcher response");
             return scheduler.agent("synthetic item", { sandboxPolicy: "sticky" }).text;
-        }, 60000);`, tc.name)
+        }, %d);`, tc.output, interval.Milliseconds())
 		root := filepath.Join(s.root, tc.name)
 		writeSkillsPublicE2EFile(t, filepath.Join(root, "workspace", "README.md"), "fixture")
+		before := count()
+		beforeApply := time.Now()
 		id := s.apply(t, &v2.ProjectSpec{Name: tc.name, Agents: []*v2.AgentSpec{{
 			Name: "worker", Provider: "codex", Image: "guest:e2e",
 			Workspace: &v2.WorkspaceSpec{Provider: "file", Path: "./workspace"},
 			Scheduler: &v2.SchedulerSpec{Enabled: true, Script: script},
 		}}}, root)
 		project := &v2.ProjectRef{Selector: &v2.ProjectRef_ProjectId{ProjectId: id}}
-		before := count()
-		res, err := s.projects.RunScheduler(s.ctx, connect.NewRequest(&v2.RunSchedulerRequest{Project: project, AgentName: "worker", TriggerId: "tick"}))
-		delta := count() - before
+		var run *v2.SchedulerRun
+		source := "manual"
+		if tc.timer {
+			source = fmt.Sprintf("interval:%d", interval.Milliseconds())
+			// Start the upstream controller after the manual controls have finished.
+			do.MustInvoke[*schedulers.Controller](s.di).Start()
+			run = waitForReprobeInterval(t, s, project)
+			elapsed := run.GetStartedAt().AsTime().Sub(beforeApply)
+			if elapsed < interval {
+				t.Fatalf("timer started after %s, before its %s interval", elapsed, interval)
+			}
+			t.Logf("interval started after %s: run=%s source=%s", elapsed.Round(time.Millisecond), run.GetRunId(), run.GetTriggerSource())
+		} else {
+			res, err := s.projects.RunScheduler(s.ctx, connect.NewRequest(&v2.RunSchedulerRequest{Project: project, AgentName: "worker", TriggerId: "tick"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			run = res.Msg.GetRun()
+		}
 		if tc.name == "control" {
-			if err != nil || delta != 1 || res.Msg.GetRun().GetStatus() != v2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_FAILED {
-				t.Fatalf("expected one rejected model call: %v %v", res, err)
+			delta := count() - before
+			if delta != 1 || run.GetStatus() != v2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_FAILED {
+				t.Fatalf("expected one rejected model call: delta=%d run=%v", delta, run)
 			}
 			t.Logf("positive control calls=%d", delta)
 			continue
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		run := res.Msg.GetRun()
-		if run.GetTriggerKind() != v2.TriggerKind_TRIGGER_KIND_INTERVAL || run.GetStatus() != v2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_SUCCEEDED || delta != 0 {
-			t.Fatalf("%s: model delta=%d run=%v", tc.name, delta, run)
+		if run.GetTriggerSource() != source || run.GetTriggerKind() != v2.TriggerKind_TRIGGER_KIND_INTERVAL || run.GetStatus() != v2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_SUCCEEDED {
+			t.Fatalf("%s: unexpected scheduler run: %v", tc.name, run)
 		}
 		events, err := s.projects.ListProjectSchedulerEvents(s.ctx, connect.NewRequest(&v2.ListProjectSchedulerEventsRequest{Project: project, AgentName: "worker", Limit: 100}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		cells := 0
+		cells, modelEvents, agentEvents := 0, 0, 0
 		for _, e := range events.Msg.GetEvents() {
 			if e.GetRunId() != run.GetRunId() {
 				continue
 			}
-			if strings.HasPrefix(e.GetType(), "scheduler.llm") || (tc.want == 0 && strings.HasPrefix(e.GetType(), "scheduler.agent")) {
-				t.Fatal(e)
+			if strings.HasPrefix(e.GetType(), "scheduler.llm") {
+				modelEvents++
+			}
+			if strings.HasPrefix(e.GetType(), "scheduler.agent") {
+				agentEvents++
 			}
 			if e.GetType() != "scheduler.command.completed" {
 				continue
@@ -108,8 +141,9 @@ func TestReprobeScheduler(t *testing.T) {
 			if e.GetLinkedCellId() == "" || e.GetLinkedSandboxId() == "" {
 				t.Fatal("missing command cell links")
 			}
+			t.Logf("%s: completed command cell=%s", tc.name, e.GetLinkedCellId())
 			_, text := s.followRunLog(t, &v2.FollowRunLogsRequest{SchedulerRunId: run.GetRunId(), CellId: e.GetLinkedCellId()})
-			if !strings.HasPrefix(text, tc.name) {
+			if !strings.HasPrefix(text, tc.output) {
 				t.Fatalf("wrong cell output: %q", text)
 			}
 		}
@@ -121,6 +155,39 @@ func TestReprobeScheduler(t *testing.T) {
 		if cells != 1 || len(children) != tc.want || (tc.want == 1 && children[0].GetStatus() != v2.RunStatus_RUN_STATUS_SUCCEEDED) {
 			t.Fatalf("%s: cells=%d children=%v", tc.name, cells, children)
 		}
-		t.Logf("%s: cells=%d child runs=%d model delta=%d", tc.name, cells, len(children), delta)
+		if modelEvents != 0 || (tc.want == 0 && agentEvents != 0) {
+			t.Fatalf("%s: LLM events=%d agent events=%d", tc.name, modelEvents, agentEvents)
+		}
+		delta := count() - before
+		if delta != 0 {
+			t.Fatalf("%s: model delta=%d", tc.name, delta)
+		}
+		t.Logf("%s: cells=%d child runs=%d model delta=%d LLM events=%d agent events=%d", tc.name, cells, len(children), delta, modelEvents, agentEvents)
+	}
+}
+
+func waitForReprobeInterval(t *testing.T, s skillsPublicE2EService, project *v2.ProjectRef) *v2.SchedulerRun {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(s.ctx, 75*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		res, err := s.projects.ListSchedulerRuns(ctx, connect.NewRequest(&v2.ListSchedulerRunsRequest{
+			Project: project, AgentName: "worker", TriggerId: "tick", Limit: 1,
+		}))
+		if err != nil {
+			t.Fatalf("list interval runs: %v", err)
+		}
+		for _, run := range res.Msg.GetRuns() {
+			if run.GetCompletedAt() != nil {
+				return run
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no completed wall-clock interval run: %v", ctx.Err())
+		case <-ticker.C:
+		}
 	}
 }
