@@ -188,10 +188,11 @@ func (env *octobusEnv) serviceImported() bool {
 	return strings.Contains(string(out), octobusServiceID)
 }
 
-// octobusCall performs one Connect JSON call against the gateway.
-// body may be nil (token-enforcement tests do not need a valid body).
-func (env *octobusEnv) octobusCall(t *testing.T, token, userAgent string, body any) (*http.Response, []byte) {
-	t.Helper()
+// octobusCallErr is the error-returning form of octobusCall for use inside
+// goroutines: failures must flow through the caller's result channel instead
+// of t.Fatalf (t.Fatalf from a child goroutine only aborts that goroutine,
+// not the test).
+func (env *octobusEnv) octobusCallErr(token, userAgent string, body any) (*http.Response, []byte, error) {
 	url := fmt.Sprintf("%s/capsets/%s/connect/%s/%s",
 		env.gatewayURL, octobusCapsetID, octobusInstanceID, octobusMethodFull)
 
@@ -200,13 +201,13 @@ func (env *octobusEnv) octobusCall(t *testing.T, token, userAgent string, body a
 	if body != nil {
 		payload, err = json.Marshal(body)
 		if err != nil {
-			t.Fatalf("octobus: marshal request: %v", err)
+			return nil, nil, fmt.Errorf("marshal request: %w", err)
 		}
 	}
 
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
-		t.Fatalf("octobus: build request: %v", err)
+		return nil, nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/connect+json")
 	req.Header.Set("Connect-Protocol-Version", "1")
@@ -220,12 +221,26 @@ func (env *octobusEnv) octobusCall(t *testing.T, token, userAgent string, body a
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		t.Fatalf("octobus: gateway call: %v", err)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return nil, nil, fmt.Errorf("gateway call: %w", err)
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("octobus: read response: %v", err)
+		return nil, nil, fmt.Errorf("read response: %w", err)
+	}
+	return resp, respBody, nil
+}
+
+// octobusCall performs one Connect JSON call against the gateway.
+// body may be nil (token-enforcement tests do not need a valid body).
+func (env *octobusEnv) octobusCall(t *testing.T, token, userAgent string, body any) (*http.Response, []byte) {
+	t.Helper()
+	resp, respBody, err := env.octobusCallErr(token, userAgent, body)
+	if err != nil {
+		t.Fatalf("octobus: %v", err)
 	}
 	return resp, respBody
 }
@@ -514,6 +529,61 @@ func TestOctobusUnboundTargetPermissionDenied(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatalf("octobus: want exactly 1 access-log record for refused run %s, got %d:\n%v", runID, len(records), records)
 	}
+
+	// Subcase 2 (design §6.1/§12/§13.2 credential-target mismatch): the
+	// credential exists, but its bound scope_id + host + port + path does not
+	// match the task. A legal credential must never be replayable against
+	// another device in the same allowlist (target mismatch) or under a
+	// different scope (scope mismatch): both are refused with
+	// PermissionDenied, no evidence bundle and exactly one gateway record.
+	//
+	// camera-admin-001 is the canonical credential the deploy provisions,
+	// bound to docker-lab / rtsp-weak.lab.internal:8554/stream (see
+	// deploy/octobus/secret.example.json). rtsp-fixed.lab.internal is in the
+	// same allowlist, so the refusal must come from the credential-target
+	// binding check, not from the allowlist.
+	mismatchCases := []struct {
+		name    string
+		scopeID string
+		host    string
+	}{
+		{
+			name:    "credential-target-mismatch",
+			scopeID: "docker-lab",
+			host:    "rtsp-fixed.lab.internal",
+		},
+		{
+			name:    "credential-scope-mismatch",
+			scopeID: "other-lab",
+			host:    "rtsp-weak.lab.internal",
+		},
+	}
+	for _, tc := range mismatchCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mismatchRunID := newRunID(t)
+			resp, body := env.octobusCall(t, env.e2eToken, "reprobe/"+mismatchRunID, validRequest(
+				mismatchRunID, "camera-admin-001", tc.scopeID, tc.host, 8554, "/stream"))
+
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("octobus: %s: status = %d, want 403; body:\n%s", tc.name, resp.StatusCode, body)
+			}
+			if got := connectErrorCode(t, body); got != "permission_denied" {
+				t.Fatalf("octobus: %s: connect error code = %q, want %q; body:\n%s", tc.name, got, "permission_denied", body)
+			}
+			// A denied probe never produces an evidence bundle.
+			if strings.Contains(string(body), "evidence") {
+				t.Fatalf("octobus: %s: PermissionDenied response must carry no evidence bundle; body:\n%s", tc.name, body)
+			}
+			records := env.accessLogLines(t,
+				[]string{"reprobe/" + mismatchRunID},
+				[]string{octobusMethodFull},
+			)
+			if len(records) != 1 {
+				t.Fatalf("octobus: %s: want exactly 1 access-log record for refused run %s, got %d:\n%v",
+					tc.name, mismatchRunID, len(records), records)
+			}
+		})
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -531,14 +601,23 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 	busyRunID := newRunID(t)
 	refusedRunID := newRunID(t)
 
-	var busyResp *http.Response
+	// The blackhole request runs in a child goroutine, so its failure must
+	// flow through a result channel: t.Fatalf from a child goroutine only
+	// aborts that goroutine, not the test. The gate-timeout invariant is
+	// asserted on the main goroutine after wg.Wait() below.
+	type busyResult struct {
+		resp *http.Response
+		err  error
+	}
+	busy := make(chan busyResult, 1)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		busyResp, _ = env.octobusCall(t, env.e2eToken, "reprobe/"+busyRunID, validRequest(
+		resp, _, err := env.octobusCallErr(env.e2eToken, "reprobe/"+busyRunID, validRequest(
 			busyRunID, "camera-admin-001", "docker-lab",
 			"rtsp-blackhole.lab.internal", 8554, "/stream"))
+		busy <- busyResult{resp: resp, err: err}
 	}()
 
 	// Give the first request enough time to pass the gateway and acquire the
@@ -576,9 +655,13 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 	}
 
 	wg.Wait()
+	res := <-busy
 	// Request 1 must finish within its budget (blackhole -> inconclusive,
 	// never a hang past the hard deadline).
-	if busyResp == nil {
+	if res.err != nil {
+		t.Fatalf("octobus: blackhole probe: %v", res.err)
+	}
+	if res.resp == nil {
 		t.Fatalf("octobus: blackhole probe returned no response")
 	}
 }

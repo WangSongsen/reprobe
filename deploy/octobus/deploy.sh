@@ -246,11 +246,25 @@ if ! printf '%s' "$METHODS_OUT" | grep -qF "$METHOD_FULL"; then
   octo capset select-method "$CAPSET_ID" "$INSTANCE_ID" "$METHOD_FULL" \
     || die "$EXIT_DEPLOY" "capset select-method failed"
 fi
-OTHER_METHODS="$(printf '%s' "$METHODS_OUT" | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_]+' | grep -vF "$METHOD_FULL" || true)"
+# Parse method tokens out of the list output. Header lines (e.g. a
+# "SERVICE/METHOD" table header) must never be mistaken for a selected
+# method: gRPC method names always carry lowercase letters, so all-uppercase
+# tokens are header fragments and are dropped before the unselect loop.
+OTHER_METHODS="$(printf '%s' "$METHODS_OUT" \
+  | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_]+' \
+  | grep -E '[a-z]' \
+  | grep -vF "$METHOD_FULL" || true)"
 for other in $OTHER_METHODS; do
   echo "deploy.sh: unselecting unexpected method $other"
-  octo capset unselect-method "$CAPSET_ID" "$INSTANCE_ID" "$other" \
-    || die "$EXIT_DEPLOY" "capset unselect-method $other failed"
+  if ! octo capset unselect-method "$CAPSET_ID" "$INSTANCE_ID" "$other"; then
+    # Idempotent tolerance: the unselect is only fatal when the method is
+    # still selected afterwards. A stale token or an already-unselected
+    # method must not fail a re-deploy.
+    if octo capset list-methods "$CAPSET_ID" "$INSTANCE_ID" | grep -qF "$other"; then
+      die "$EXIT_DEPLOY" "capset unselect-method $other failed and the method is still selected"
+    fi
+    echo "deploy.sh: unselect-method $other failed but the method is no longer selected (idempotent no-op)"
+  fi
 done
 
 # ---------------------------------------------------------------------------
@@ -259,7 +273,7 @@ done
 
 if ! octo capset list-tokens "$CAPSET_ID" 2>/dev/null | grep -q "$TOKEN_ID"; then
   echo "deploy.sh: provisioning capset token $TOKEN_ID"
-  TOKEN_TMP="$(mktemp "$TMPDIR/reprobe-capset-token.XXXXXX")"
+  TOKEN_TMP="$(mktemp "${TMPDIR:-/tmp}/reprobe-capset-token.XXXXXX")"
   trap 'rm -f "$TOKEN_TMP"' EXIT
   printf '%s' "$CAPSET_TOKEN" > "$TOKEN_TMP"
   chmod 600 "$TOKEN_TMP"
