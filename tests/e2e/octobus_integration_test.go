@@ -375,6 +375,28 @@ func TestOctobusDeployIdempotent(t *testing.T) {
 	env := loadOctobusEnv(t)
 	requireOctobusRuntime(t, env)
 
+	// countDeployResources snapshots the deploy-managed resource counts. The
+	// idempotency invariant is asserted on these counts across the two runs,
+	// not on script wording: message strings ("already ...") may legitimately
+	// change between versions or be absent, but a true idempotent no-op never
+	// changes resource counts.
+	countDeployResources := func() (services, instances, capsets, tokens, methods int) {
+		list := func(args ...string) string {
+			out, err := env.octobusCmd(args...).Output()
+			if err != nil {
+				t.Fatalf("octobus: %v: %v", args, err)
+			}
+			return string(out)
+		}
+		services = strings.Count(list("service", "list"), octobusServiceID)
+		instances = strings.Count(list("instance", "list"), octobusInstanceID)
+		capsets = strings.Count(list("capset", "list"), octobusCapsetID)
+		tokens = strings.Count(list("capset", "list-tokens", octobusCapsetID), "\n")
+		methods = strings.Count(list("capset", "list-methods", octobusCapsetID, octobusInstanceID), "\n")
+		return services, instances, capsets, tokens, methods
+	}
+
+	var firstServices, firstInstances, firstCapsets, firstTokens, firstMethods int
 	for i := 1; i <= 2; i++ {
 		cmd := exec.Command("bash", env.deploySh)
 		cmd.Env = append(os.Environ(), "OCTOBUS_E2E_TOKEN="+env.e2eToken)
@@ -382,8 +404,17 @@ func TestOctobusDeployIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("octobus: deploy.sh run %d failed: %v\noutput:\n%s", i, err, out)
 		}
-		if i == 2 && !bytes.Contains(out, []byte("already")) {
-			t.Fatalf("octobus: second deploy run must report resources already provisioned (idempotent no-op); output:\n%s", out)
+		services, instances, capsets, tokens, methods := countDeployResources()
+		if i == 1 {
+			firstServices, firstInstances, firstCapsets, firstTokens, firstMethods =
+				services, instances, capsets, tokens, methods
+			continue
+		}
+		if services != firstServices || instances != firstInstances ||
+			capsets != firstCapsets || tokens != firstTokens || methods != firstMethods {
+			t.Fatalf("octobus: second deploy run must not change resource counts (idempotent no-op):\nfirst:  services=%d instances=%d capsets=%d tokens=%d methods=%d\nsecond: services=%d instances=%d capsets=%d tokens=%d methods=%d",
+				firstServices, firstInstances, firstCapsets, firstTokens, firstMethods,
+				services, instances, capsets, tokens, methods)
 		}
 	}
 
@@ -517,10 +548,15 @@ func TestOctobusUnboundTargetPermissionDenied(t *testing.T) {
 	if got := connectErrorCode(t, body); got != "permission_denied" {
 		t.Fatalf("octobus: unbound target: connect error code = %q, want %q; body:\n%s", got, "permission_denied", body)
 	}
-	// A denied probe never produces an evidence bundle.
-	if strings.Contains(string(body), "evidence") {
-		t.Fatalf("octobus: PermissionDenied response must carry no evidence bundle; body:\n%s", body)
-	}
+	// No "no evidence bundle" assertion on the body: a Connect error envelope
+	// carries only the fixed fields (code/message/details) and can never
+	// contain an evidence payload by protocol construction, so a substring
+	// check would be vacuous. The real invariant — a denial writes a failure
+	// artifact with evidence:false and never an evidence log line — is pinned
+	// by the service unit tests (octobus/rtsp-evidence/test/service.test.ts,
+	// "PermissionDenied channel"). This e2e test pins the gateway-visible
+	// half: 403 + permission_denied above and exactly one access-log record
+	// below.
 	// Gateway-level audit trail: exactly one call record for this run id.
 	records := env.accessLogLines(t,
 		[]string{"reprobe/" + runID},
@@ -570,10 +606,10 @@ func TestOctobusUnboundTargetPermissionDenied(t *testing.T) {
 			if got := connectErrorCode(t, body); got != "permission_denied" {
 				t.Fatalf("octobus: %s: connect error code = %q, want %q; body:\n%s", tc.name, got, "permission_denied", body)
 			}
-			// A denied probe never produces an evidence bundle.
-			if strings.Contains(string(body), "evidence") {
-				t.Fatalf("octobus: %s: PermissionDenied response must carry no evidence bundle; body:\n%s", tc.name, body)
-			}
+			// No "no evidence bundle" body check here: Connect error
+			// envelopes never carry evidence payloads (see the unbound
+			// target case above); the denial artifact invariant is
+			// unit-tested in octobus/rtsp-evidence/test/service.test.ts.
 			records := env.accessLogLines(t,
 				[]string{"reprobe/" + mismatchRunID},
 				[]string{octobusMethodFull},
@@ -620,9 +656,23 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 		busy <- busyResult{resp: resp, err: err}
 	}()
 
-	// Give the first request enough time to pass the gateway and acquire the
-	// in-process gate; it must still be inside the fixed 20 s total budget.
-	time.Sleep(500 * time.Millisecond)
+	// Wait until the gateway has accepted and access-logged the busy request
+	// instead of assuming a fixed delay: the User-Agent correlation record
+	// (reprobe/<busyRunID>) proves request 1 reached the gateway and is
+	// being served, so request 2 is guaranteed to hit the held gate. A fixed
+	// sleep is a timing assumption — too short and request 2 can slip in
+	// before the gate is acquired, too long and it needlessly waits. The
+	// deadline is well inside the fixed 20 s total budget.
+	busyVisibleDeadline := time.Now().Add(10 * time.Second)
+	for {
+		if len(env.accessLogLines(t, []string{"reprobe/" + busyRunID})) >= 1 {
+			break
+		}
+		if time.Now().After(busyVisibleDeadline) {
+			t.Fatalf("octobus: busy request %s never became visible in the access log within 10s", busyRunID)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 
 	refusedResp, refusedBody := env.octobusCall(t, env.e2eToken, "reprobe/"+refusedRunID, validRequest(
 		refusedRunID, "camera-admin-001", "docker-lab",
@@ -639,10 +689,15 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 
 	// The refused request must not appear in any service artifact: the gate
 	// answers before credential, DNS and target work, so no evidence line and
-	// no failure artifact may reference its run id (design §9.1).
-	if strings.Contains(string(refusedBody), refusedRunID+"-evidence") {
-		t.Fatalf("octobus: refused request must not receive an evidence bundle")
-	}
+	// no failure artifact may reference its run id (design §9.1). This is not
+	// asserted on the response body — a Connect error envelope can never
+	// carry evidence by protocol construction, so a substring check would be
+	// vacuous — and the service workdir artifacts (evidence.jsonl /
+	// failures.jsonl) have no supported read path (octobus logs exposes the
+	// access log only; this test deliberately never reads the daemon data
+	// dir). The zero-work / no-artifact invariant is pinned by the unit test
+	// "fails fast with zero pre-operations when the gate is busy" in
+	// octobus/rtsp-evidence/test/service.test.ts.
 	records := env.accessLogLines(t,
 		[]string{"reprobe/" + refusedRunID},
 		[]string{octobusMethodFull},

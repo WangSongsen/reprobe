@@ -52,6 +52,11 @@ deploy/octobus/deploy.sh               # 可重复执行；第二次为幂等 no
    永不写入仓库；已存在时提示轮换方式；
 6. **verify**：`octobus catalog reprobe --connect` 必须暴露唯一方法。
 
+**daemon 数据目录**：默认 `~/.reprobe/octobus-data`（非易失位置；macOS
+重启会清空 `$TMPDIR`，而 access.log 等审计依据必须可持久留存），可用
+`OCTOBUS_DATA_DIR` 覆盖。staging 目录仍在 `$TMPDIR`——它每次运行都从仓库
+源码重建，无需持久。
+
 重启恢复：daemon 自带 reconcile（默认 5m）自动拉起缺失的 long-running
 实例；`deploy.sh --restart-instance` 可立即重启。崩溃后不会出现第二份
 进程（instance 唯一性由 capset/instance 记录保证，测试断言见

@@ -60,7 +60,11 @@ INSTANCE_ID="rtsp-evidence"
 TOKEN_ID="cli"
 METHOD_FULL="reprobe.v1.RTSPEvidenceService/RetestRTSPWeakCredential"
 
-DATA_DIR="${OCTOBUS_DATA_DIR:-${TMPDIR:-/tmp}/reprobe-octobus-data}"
+# Audit evidence (access.log, instance state) must survive reboots: macOS
+# clears ${TMPDIR} on restart, so the data dir default lives under $HOME.
+# Override with OCTOBUS_DATA_DIR. The stage dir stays in ${TMPDIR}: it is
+# rebuilt from repo sources on every run and needs no persistence.
+DATA_DIR="${OCTOBUS_DATA_DIR:-$HOME/.reprobe/octobus-data}"
 STAGE_ROOT="${OCTOBUS_STAGE_DIR:-${TMPDIR:-/tmp}/reprobe-octobus-stage}"
 STAGE_PKG="$STAGE_ROOT/$SERVICE_ID"
 
@@ -90,6 +94,19 @@ done
 octo() { "$OCTOBUS_BIN" --addr "$ADMIN_ADDR" "$@"; }
 
 octo_exists() { octo "$@" >/dev/null 2>&1; }
+
+# exact_field: exit 0 when $1 appears as a whole whitespace-delimited field
+# on stdin. A plain `grep -q "$id"` is a substring test — a token named
+# "client-1" would satisfy TOKEN_ID "cli" and an instance named
+# "rtsp-evidence-2" would satisfy INSTANCE_ID "rtsp-evidence". Anchoring both
+# sides to field boundaries makes the check an exact ID match without
+# depending on the column order of the table output.
+exact_field() {
+  local needle escaped
+  needle="$1"
+  escaped="$(printf '%s' "$needle" | sed 's/[].[\*^$()+?{|]/\\&/g')"
+  grep -qE "(^|[[:space:]])${escaped}([[:space:]]|$)"
+}
 
 # ---------------------------------------------------------------------------
 # Pre-flight (read-only; runs before any mutation)
@@ -171,7 +188,10 @@ cp "$REPO_ROOT/proto/reprobe/v1/reprobe.proto" "$STAGE_PKG/proto/reprobe/v1/repr
   || die "$EXIT_DEPLOY" "staging compile failed"
 
 # Vendor the runtime dependency closure from the repo root node_modules
-# (offline: the stage never runs npm).
+# (offline: the stage never runs npm). The manifest is static: a missing
+# dependency means the assembled package cannot start, so this is fatal
+# rather than a warning — every listed package must vendor or the deploy
+# stops before any daemon-side mutation.
 for dep in \
   "@chaitin-ai/octobus-sdk" \
   "@bufbuild/protobuf" \
@@ -181,15 +201,11 @@ for dep in \
   "@js-sdsl/ordered-map" \
   "commander" "undici" "undici-types" "yaml" "long"; do
   src="$REPO_ROOT/node_modules/$dep"
-  if [ -e "$src" ]; then
-    mkdir -p "$STAGE_PKG/node_modules/$(dirname "$dep")"
-    cp -R "$src" "$STAGE_PKG/node_modules/$dep"
-  else
-    echo "deploy.sh: warning: dependency $dep missing in repo node_modules; the staged package may not start" >&2
-  fi
+  [ -e "$src" ] || die "$EXIT_DEPLOY" \
+    "staging failed: dependency $dep missing in repo node_modules (the offline stage cannot install it)"
+  mkdir -p "$STAGE_PKG/node_modules/$(dirname "$dep")"
+  cp -R "$src" "$STAGE_PKG/node_modules/$dep"
 done
-[ -e "$STAGE_PKG/node_modules/@chaitin-ai/octobus-sdk" ] || die "$EXIT_DEPLOY" "staging failed: octobus-sdk not vendored"
-[ -e "$STAGE_PKG/node_modules/@bufbuild/protobuf" ] || die "$EXIT_DEPLOY" "staging failed: @bufbuild/protobuf not vendored"
 
 # ---------------------------------------------------------------------------
 # Import (idempotent: import == import-or-update)
@@ -232,7 +248,7 @@ if ! octo_exists capset get "$CAPSET_ID"; then
     || die "$EXIT_DEPLOY" "capset create failed"
 fi
 
-if ! octo capset list-instances "$CAPSET_ID" 2>/dev/null | grep -q "$INSTANCE_ID"; then
+if ! octo capset list-instances "$CAPSET_ID" 2>/dev/null | exact_field "$INSTANCE_ID"; then
   echo "deploy.sh: adding instance $INSTANCE_ID to capset $CAPSET_ID (no all-methods)"
   octo capset add-instance "$CAPSET_ID" "$INSTANCE_ID" --no-all-methods \
     || die "$EXIT_DEPLOY" "capset add-instance failed"
@@ -271,7 +287,7 @@ done
 # Capset token (never committed; temp file outside the repository)
 # ---------------------------------------------------------------------------
 
-if ! octo capset list-tokens "$CAPSET_ID" 2>/dev/null | grep -q "$TOKEN_ID"; then
+if ! octo capset list-tokens "$CAPSET_ID" 2>/dev/null | exact_field "$TOKEN_ID"; then
   echo "deploy.sh: provisioning capset token $TOKEN_ID"
   TOKEN_TMP="$(mktemp "${TMPDIR:-/tmp}/reprobe-capset-token.XXXXXX")"
   trap 'rm -f "$TOKEN_TMP"' EXIT

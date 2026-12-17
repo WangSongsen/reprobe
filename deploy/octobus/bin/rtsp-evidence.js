@@ -65,6 +65,12 @@ const resolveDns = async (host) => {
 // probe's own transport takes over. The policy ignores the return value.
 const dial = (pinnedIp, _host, port) => {
   const socket = connect({ host: pinnedIp, port });
+  // Bound the socket lifetime: a blackhole that drops SYNs leaves the dial
+  // half-open until the OS TCP timeout (minutes), and this fire-and-forget
+  // classification would otherwise keep every such socket alive that long.
+  // On timeout the socket is destroyed; on connect it is destroyed
+  // immediately (classification done — the kernel has classified the route).
+  socket.setTimeout(3000, () => socket.destroy());
   socket.on('error', () => { /* classification only */ });
   socket.once('connect', () => socket.destroy());
   return socket;
