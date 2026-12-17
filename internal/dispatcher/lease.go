@@ -36,11 +36,12 @@ var (
 
 // ReconcileResult describes the lease state before a scheduling round.
 type ReconcileResult struct {
-	LeaseExists  bool
-	LeaseInvalid bool // unreadable or schema-invalid: fail closed
-	Ownerless    bool // run owner never filled: the claim-crash window
-	Reclaimed    bool // stale-after-probe: removed with an audit event
-	RunID        string
+	LeaseExists   bool
+	LeaseInvalid  bool // unreadable or schema-invalid: fail closed
+	Ownerless     bool // run owner never filled: the claim-crash window
+	OwnerMismatch bool // run owner belongs to a different task: fail closed
+	Reclaimed     bool // stale-after-probe: removed with an audit event
+	RunID         string
 }
 
 // acquireLease creates the lease exclusively. It fails with os.ErrExist when
@@ -76,6 +77,16 @@ func (d *Dispatcher) acquireLease(taskOwner string) error {
 // It is the contract that makes stale-after-probe reclaim safe: a lease with
 // a run owner whose probe-complete marker verifies can be reclaimed; without
 // the owner nothing can be proven and the system fails closed.
+//
+// The check-then-write (RunOwner still empty) is a read-modify-write window:
+// it is atomic only against other writes through this Dispatcher, not across
+// processes. Like the artifacts package's writeIndex, it relies on the
+// single-dispatcher architecture — the lease is held exclusively and only the
+// holder's retest command attaches the run owner, so no second writer can
+// interleave. Even if a future multi-writer design allowed one, the atomic
+// rename could only replace the lease with another valid one, never corrupt
+// it; the resulting owner mismatch would then be caught fail-closed by
+// ReconcileLease instead of being silently reclaimed.
 func (d *Dispatcher) AttachRunOwner(runID string) error {
 	if !ownerRe.MatchString(runID) {
 		return fmt.Errorf("lease: invalid run owner %q", runID)
@@ -126,6 +137,19 @@ func (d *Dispatcher) ReconcileLease(_ context.Context) (ReconcileResult, error) 
 	// core manifest fully verify (design §11.2.2). Any other state — probe
 	// in flight, torn write, tampering — stays busy and fails closed.
 	if err := d.cfg.Store.Verify(lease.RunOwner); err != nil {
+		return res, nil
+	}
+	// The verified run proves its own task id (the core manifest is covered
+	// by the probe-complete marker HMAC). The lease's task owner must match
+	// it: a mismatch means this lease does not describe that run, and
+	// reclaiming it would license a probe the dispatcher never granted
+	// (design §11.2.3: owner mismatch fails closed, busy).
+	taskID, err := d.cfg.Store.TaskID(lease.RunOwner)
+	if err != nil {
+		return ReconcileResult{}, err
+	}
+	if taskID != lease.TaskOwner {
+		res.OwnerMismatch = true
 		return res, nil
 	}
 	if err := d.ReleaseLease(); err != nil {

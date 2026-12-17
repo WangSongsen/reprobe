@@ -34,6 +34,25 @@ func (s *Store) Core(runID string) (task, evidence, result []byte, err error) {
 	return task, evidence, result, nil
 }
 
+// TaskID returns the task id recorded in the run's core manifest. The
+// manifest only becomes trustworthy once the run verifies (Store.Verify
+// recomputes the core and checks the marker HMAC), so callers must verify
+// first and must treat a mismatch against their own expectation as an
+// integrity violation — exactly how the dispatcher cross-checks the probe
+// lease owner against the run.
+func (s *Store) TaskID(runID string) (string, error) {
+	if !identifierRe.MatchString(runID) {
+		return "", fmt.Errorf("%w: invalid run id", ErrInvalidInput)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	manifest, _, err := s.readManifest(runID)
+	if err != nil {
+		return "", err
+	}
+	return manifest.TaskID, nil
+}
+
 // Advisory returns the staged advisory bytes, or (nil, nil) when no advisory
 // was staged. Any other stat error fails closed.
 func (s *Store) Advisory(runID string) ([]byte, error) {

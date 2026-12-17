@@ -449,6 +449,225 @@ func TestDecisionOmitsTargetData(t *testing.T) {
 	}
 }
 
+// TestNextFIFOLexicographicTieBreak pins the created_at tie-break: equal
+// timestamps fall back to task_id lexicographic order (design §11.2).
+func TestNextFIFOLexicographicTieBreak(t *testing.T) {
+	t.Parallel()
+	d, tasksRoot, _, _ := newEnv(t)
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "b.json"), taskFixture(t, "task-b", "2026-12-15T08:00:00Z"))
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "a.json"), taskFixture(t, "task-a", "2026-12-15T08:00:00Z"))
+
+	dec, err := d.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Action != ActionRunAgent || dec.TaskHandle != "task-a" {
+		t.Fatalf("tie-break decision = %+v, want run_agent for task-a", dec)
+	}
+	if _, err := os.Stat(filepath.Join(tasksRoot, "processing", "task-a.json")); err != nil {
+		t.Fatalf("tie-break winner not claimed into processing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tasksRoot, "inbox", "b.json")); err != nil {
+		t.Fatalf("tie-break loser moved unexpectedly: %v", err)
+	}
+}
+
+// TestNextOwnerMismatchFailsClosed covers design §11.2.3: a lease whose run
+// owner belongs to a different task than its task owner must stay busy and
+// fail closed. Reclaiming it would license a second probe.
+func TestNextOwnerMismatchFailsClosed(t *testing.T) {
+	t.Parallel()
+	d, tasksRoot, _, store := newEnv(t)
+	// The lease claims task-a, but its run owner names a probe-complete run
+	// that belongs to task-b.
+	taskB := taskFixture(t, "task-b", "2026-12-15T08:00:01Z")
+	taskIDB, hashB := keyFor(t, taskB)
+	run, action, err := store.Begin(taskIDB, hashB, testVersion)
+	if err != nil || action != artifacts.ActionProbe {
+		t.Fatalf("Begin = (%v, %v), want ActionProbe", action, err)
+	}
+	resultB := fixtureBytes(t, "result.json", map[string]any{"run_id": run.ID(), "normalized_task_hash": hashB, "task_id": "task-b"})
+	if err := run.WriteCore(taskB, evidenceFor(t, run.ID()), resultB); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.MarkProbeComplete(); err != nil {
+		t.Fatal(err)
+	}
+	runID := run.ID()
+	leasePath := filepath.Join(d.cfg.StateDir, "probe-lease.json")
+	writeFile(t, leasePath, []byte(`{"schema_version":"reprobe.probe-lease.v1","task_owner":"task-a","run_owner":"`+runID+`","claimed_at":"2026-12-15T08:00:00Z"}`))
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "task-a.json"), taskFixture(t, "task-a", "2026-12-15T08:00:00Z"))
+
+	dec, err := d.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Action != ActionBusy {
+		t.Fatalf("owner-mismatched lease decision = %+v, want busy", dec)
+	}
+	// The wire contract: operators need to distinguish the mismatch from a
+	// probe in flight, so the reason code pins the fail-closed class.
+	if dec.ReasonCode != "lease_owner_mismatch" {
+		t.Fatalf("owner mismatch reason = %q, want lease_owner_mismatch", dec.ReasonCode)
+	}
+	if _, err := os.Stat(leasePath); err != nil {
+		t.Fatalf("owner-mismatched lease was auto-removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tasksRoot, "inbox", "task-a.json")); err != nil {
+		t.Fatalf("inbox task claimed despite owner mismatch: %v", err)
+	}
+	events, err := os.ReadFile(filepath.Join(d.cfg.StateDir, "lease-events.ndjson"))
+	if err == nil && strings.Contains(string(events), "stale_after_probe") {
+		t.Fatalf("owner mismatch emitted stale_after_probe: %s", events)
+	}
+}
+
+// TestNextInboxCompletedReenqueueArchived covers design §11.2.4/§11.2.5: a
+// re-enqueued task whose run already completed must be archived for reuse —
+// never re-run through a model or a fresh probe (no duplicate spend).
+func TestNextInboxCompletedReenqueueArchived(t *testing.T) {
+	t.Parallel()
+	d, tasksRoot, _, store := newEnv(t)
+	task := taskFixture(t, "task-01", "2026-12-15T08:00:00Z")
+	taskID, _ := completedRunForTask(t, store, task)
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "task-01.json"), task)
+
+	dec, err := d.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Action != ActionArchiveDone || dec.TaskHandle != taskID {
+		t.Fatalf("re-enqueued completed task = %+v, want archive_done for %s", dec, taskID)
+	}
+	if _, err := os.Stat(filepath.Join(tasksRoot, "done", "task-01.json")); err != nil {
+		t.Fatalf("re-enqueued completed task not archived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(d.cfg.StateDir, "probe-lease.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("completed re-enqueue took a probe lease: %v", err)
+	}
+	dec, err = d.Next(t.Context())
+	if err != nil || dec.Action != ActionNoop {
+		t.Fatalf("after archive = %+v, %v, want noop", dec, err)
+	}
+}
+
+// TestNextInboxProbeCompleteResumes routes a re-enqueued task whose run
+// reached probe-complete back to the advisory path without re-authenticating
+// the target (design §11.2.4/§11.2.5).
+func TestNextInboxProbeCompleteResumes(t *testing.T) {
+	t.Parallel()
+	d, tasksRoot, _, store := newEnv(t)
+	task := taskFixture(t, "task-01", "2026-12-15T08:00:00Z")
+	taskID, runID := probeCompleteRunForTask(t, store, task)
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "task-01.json"), task)
+
+	dec, err := d.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Action != ActionResumeAdvisory || dec.RunID != runID || dec.TaskHandle != taskID {
+		t.Fatalf("re-enqueued probe-complete task = %+v, want resume_advisory for %s", dec, runID)
+	}
+	if _, err := os.Stat(filepath.Join(tasksRoot, "processing", taskID+".json")); err != nil {
+		t.Fatalf("probe-complete re-enqueue not claimed into processing: %v", err)
+	}
+}
+
+// TestNextInboxProbeCompleteAdvisoryStaged routes a re-enqueued probe-complete
+// task with a staged advisory to the no-model finalize path.
+func TestNextInboxProbeCompleteAdvisoryStaged(t *testing.T) {
+	t.Parallel()
+	d, tasksRoot, _, store := newEnv(t)
+	task := taskFixture(t, "task-01", "2026-12-15T08:00:00Z")
+	taskID, runID := probeCompleteRunForTask(t, store, task)
+	taskID2, hash2 := keyFor(t, task)
+	run, action, err := store.Begin(taskID2, hash2, testVersion)
+	if err != nil || action != artifacts.ActionResume {
+		t.Fatalf("Begin for staging = (%v, %v), want ActionResume", action, err)
+	}
+	if err := run.StageAdvisory([]byte(`{"summary":"ok"}`)); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "task-01.json"), task)
+
+	dec, err := d.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Action != ActionFinalizeWithoutModel || dec.RunID != runID || dec.TaskHandle != taskID {
+		t.Fatalf("re-enqueued probe-complete with advisory = %+v, want finalize_without_model for %s", dec, runID)
+	}
+}
+
+// TestNextMalformedLeaseFailsClosed covers the LeaseInvalid fail-closed
+// branch: an unreadable or schema-invalid lease stays busy and is never
+// auto-removed (design §11.2.3).
+func TestNextMalformedLeaseFailsClosed(t *testing.T) {
+	t.Parallel()
+	d, tasksRoot, _, _ := newEnv(t)
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "task-01.json"), taskFixture(t, "task-01", "2026-12-15T08:00:00Z"))
+	leasePath := filepath.Join(d.cfg.StateDir, "probe-lease.json")
+	for name, raw := range map[string]string{
+		"truncated-json": `{"schema_version":"reprobe.probe-lease.v1","task_owner":"`,
+		"wrong-schema":   `{"schema_version":"reprobe.probe-lease.v0","task_owner":"task-01","run_owner":"","claimed_at":"2026-12-15T08:00:00Z"}`,
+	} {
+		writeFile(t, leasePath, []byte(raw))
+		dec, err := d.Next(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dec.Action != ActionBusy || dec.ReasonCode != reasonLeaseIntegrity {
+			t.Fatalf("%s lease = %+v, want busy with %s", name, dec, reasonLeaseIntegrity)
+		}
+		if _, err := os.Stat(leasePath); err != nil {
+			t.Fatalf("%s lease was auto-removed: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(tasksRoot, "inbox", "task-01.json")); err != nil {
+			t.Fatalf("inbox task claimed despite %s lease: %v", name, err)
+		}
+	}
+}
+
+// TestNextRunOwnerWithoutMarkerFailsClosed covers the fail-closed branch
+// where the lease names a run owner but the run never reached
+// probe-complete: busy, no reclaim, no audit event (design §11.2.3).
+func TestNextRunOwnerWithoutMarkerFailsClosed(t *testing.T) {
+	t.Parallel()
+	d, tasksRoot, _, store := newEnv(t)
+	task := taskFixture(t, "task-01", "2026-12-15T08:00:00Z")
+	taskID, hash := keyFor(t, task)
+	run, action, err := store.Begin(taskID, hash, testVersion)
+	if err != nil || action != artifacts.ActionProbe {
+		t.Fatalf("Begin = (%v, %v), want ActionProbe", action, err)
+	}
+	if err := run.WriteCore(task, evidenceFor(t, run.ID()), resultFor(t, run.ID(), hash)); err != nil {
+		t.Fatal(err)
+	}
+	// No MarkProbeComplete: the run has a sealed core but no marker, so
+	// nothing proves the probe ended and reclaim must fail closed.
+	leasePath := filepath.Join(d.cfg.StateDir, "probe-lease.json")
+	writeFile(t, leasePath, []byte(`{"schema_version":"reprobe.probe-lease.v1","task_owner":"task-01","run_owner":"`+run.ID()+`","claimed_at":"2026-12-15T08:00:00Z"}`))
+	writeFile(t, filepath.Join(tasksRoot, "inbox", "task-01.json"), task)
+
+	dec, err := d.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Action != ActionBusy {
+		t.Fatalf("markerless run lease = %+v, want busy", dec)
+	}
+	if _, err := os.Stat(leasePath); err != nil {
+		t.Fatalf("markerless lease was auto-removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tasksRoot, "inbox", "task-01.json")); err != nil {
+		t.Fatalf("inbox task claimed despite markerless run: %v", err)
+	}
+	events, err := os.ReadFile(filepath.Join(d.cfg.StateDir, "lease-events.ndjson"))
+	if err == nil && strings.Contains(string(events), "stale_after_probe") {
+		t.Fatalf("markerless run emitted stale_after_probe: %s", events)
+	}
+}
+
 // TestConcurrentDispatchSingleClaim proves the filesystem lease grants at
 // most one probe across racing dispatchers.
 func TestConcurrentDispatchSingleClaim(t *testing.T) {

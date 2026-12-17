@@ -61,11 +61,12 @@ type Decision struct {
 
 // Reason codes for decisions that need one.
 const (
-	reasonNoWork         = "no_work"
-	reasonProbeInFlight  = "probe_in_flight"
-	reasonLeaseStuck     = "lease_ownerless"
-	reasonLeaseIntegrity = "lease_integrity"
-	reasonRunTampered    = "run_tampered"
+	reasonNoWork             = "no_work"
+	reasonProbeInFlight      = "probe_in_flight"
+	reasonLeaseStuck         = "lease_ownerless"
+	reasonLeaseOwnerMismatch = "lease_owner_mismatch"
+	reasonLeaseIntegrity     = "lease_integrity"
+	reasonRunTampered        = "run_tampered"
 )
 
 // Error classes surfaced to operators, never raw content.
@@ -120,6 +121,8 @@ func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 			code, class = reasonLeaseIntegrity, errClassLeaseIntegrity
 		} else if rec.Ownerless {
 			code, class = reasonLeaseStuck, errClassLeaseOwnerless
+		} else if rec.OwnerMismatch {
+			code, class = reasonLeaseOwnerMismatch, errClassLeaseIntegrity
 		}
 		return Decision{Action: ActionBusy, ReasonCode: code, ErrorClass: class}, nil
 	}
@@ -173,7 +176,51 @@ func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 	if len(tasks) == 0 {
 		return Decision{Action: ActionNoop, ReasonCode: reasonNoWork}, nil
 	}
-	return d.claimTask(tasks[0], false), nil
+	return d.claimInboxTask(tasks[0])
+}
+
+// claimInboxTask resolves the idempotency key before claiming an inbox task
+// (design §11.2.4/§11.2.5): a re-enqueued task whose run already completed is
+// archived for reuse without any model call, and a probe-complete run resumes
+// its advisory instead of re-authenticating the target. Only a key with no
+// reusable run state may start a fresh probe.
+func (d *Dispatcher) claimInboxTask(t taskEntry) (Decision, error) {
+	taskID, _, runID, state, err := d.resolveRunIn("inbox", t)
+	if err != nil {
+		if errors.Is(err, artifacts.ErrTampered) {
+			return Decision{Action: ActionFailed, TaskHandle: t.handle, ReasonCode: reasonRunTampered, ErrorClass: errClassRunTampered}, nil
+		}
+		return Decision{}, err
+	}
+	switch state {
+	case artifacts.PeekCompleted:
+		// The completed run verifies: archive the re-enqueued task and reuse
+		// the result. No lease, no model, no target contact.
+		if err := moveTask(d.cfg.TasksDir, "inbox", t.name, "done", t.name); err != nil {
+			return Decision{}, err
+		}
+		return Decision{Action: ActionArchiveDone, TaskHandle: taskID}, nil
+	case artifacts.PeekProbeComplete:
+		// The probe finished but finalize never ran: claim the task under its
+		// canonical name so the next round services it from processing, and
+		// resume the advisory. No fresh lease is needed — no probe can start
+		// from this decision (design §11.2.5).
+		if err := moveTask(d.cfg.TasksDir, "inbox", t.name, "processing", t.handle+".json"); err != nil {
+			return Decision{}, err
+		}
+		present, err := d.cfg.Store.HasAdvisory(runID)
+		if err != nil {
+			return Decision{}, err
+		}
+		if present {
+			return Decision{Action: ActionFinalizeWithoutModel, TaskHandle: taskID, RunID: runID}, nil
+		}
+		return Decision{Action: ActionResumeAdvisory, TaskHandle: taskID, RunID: runID}, nil
+	default:
+		// No reusable run state: a fresh probe is genuinely required. The
+		// claim path takes the lease and moves the file inbox → processing.
+		return d.claimTask(t, false), nil
+	}
 }
 
 // claimTask takes the lease and, for inbox tasks, moves the file
@@ -283,7 +330,14 @@ var errInvalidTask = errors.New("invalid task")
 // resolveRun derives the idempotency key and the read-only run state for a
 // claimed task.
 func (d *Dispatcher) resolveRun(t taskEntry) (taskID, hash, runID string, state artifacts.PeekState, err error) {
-	raw, err := os.ReadFile(filepath.Join(d.cfg.TasksDir, "processing", t.name))
+	return d.resolveRunIn("processing", t)
+}
+
+// resolveRunIn derives the idempotency key and the read-only run state for a
+// task in the given state directory. The inbox uses it too: the idempotency
+// index must be consulted before a claim, never after (design §11.2.4).
+func (d *Dispatcher) resolveRunIn(stateDir string, t taskEntry) (taskID, hash, runID string, state artifacts.PeekState, err error) {
+	raw, err := os.ReadFile(filepath.Join(d.cfg.TasksDir, stateDir, t.name))
 	if err != nil {
 		return "", "", "", 0, err
 	}

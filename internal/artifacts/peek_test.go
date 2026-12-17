@@ -39,6 +39,23 @@ func TestPeekStates(t *testing.T) {
 	}
 }
 
+// TestTaskIDAccessor returns the manifest task id for a verified run and
+// rejects invalid ids and unknown runs (dispatcher lease cross-check seam).
+func TestTaskIDAccessor(t *testing.T) {
+	t.Parallel()
+	store, _ := openStore(t)
+	_, runID := probeRun(t, store)
+	if got, err := store.TaskID(runID); err != nil || got != testTaskID {
+		t.Fatalf("TaskID = (%q, %v), want (%q, nil)", got, err, testTaskID)
+	}
+	if _, err := store.TaskID("../etc"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("TaskID invalid id = %v, want ErrInvalidInput", err)
+	}
+	if _, err := store.TaskID("run-00000000000000000000000000000000000000000000000000000000000000"); err == nil {
+		t.Fatal("TaskID on missing run succeeded")
+	}
+}
+
 // TestPeekNeverCreates ensures Peek is strictly read-only: a missing index
 // must not materialize a run directory.
 func TestPeekNeverCreates(t *testing.T) {
