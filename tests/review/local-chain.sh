@@ -24,7 +24,9 @@ case "${1:-all}:$#" in
     deploy/octobus-review/with-daemon.sh "${run[@]}" --case=clean
     deploy/octobus-review/with-daemon.sh --tamper=evidence "${run[@]}" --case=tampered
     env -u REPROBE_REVIEW_ADDR -u REPROBE_REVIEW_TOKEN_FILE "${run[@]}" --case=empty
+    env -u REPROBE_REVIEW_ADDR -u REPROBE_REVIEW_TOKEN_FILE "${run[@]}" --case=bad-status
     ;;
   clean:1) deploy/octobus-review/with-daemon.sh "${run[@]}" --case=clean ;;
-  *) echo 'usage: bash tests/review/local-chain.sh [clean]' >&2; exit 2 ;;
+  bad-status:1) env -u REPROBE_REVIEW_ADDR -u REPROBE_REVIEW_TOKEN_FILE "${run[@]}" --case=bad-status ;;
+  *) echo 'usage: bash tests/review/local-chain.sh [clean|bad-status]' >&2; exit 2 ;;
 esac

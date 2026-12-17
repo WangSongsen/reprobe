@@ -24,20 +24,23 @@ bash tests/review/local-chain.sh
 The test runs the pinned agent-compose scheduler, event store and model
 adapter in a temporary upstream test process. A fixed test guest forwards
 only `reprobe-review-fixture` to the real disposable OctoBus gateway.
-The native interval is 1,000 ms. Two separate OctoBus instances handle the
+The native one-shot timeout is 1,000 ms. Two separate OctoBus instances handle the
 untouched and tampered copies of the package. The empty case starts no
-OctoBus instance.
+OctoBus instance. The HTTP 500 regression uses a fixed loopback gateway
+stub and a successful-review-shaped JSON body.
 
 | Tick input | Gateway evidence | Loopback model requests | Persisted scheduler result |
 | --- | --- | ---: | --- |
 | Pinned bundle | HTTP 200 | 1 | `reviewed`, deterministic `confirmed` and separate advisory text |
 | Bundle with changed evidence bytes | HTTP 400, `failed_precondition` / `FIXTURE_INTEGRITY` | 0 | `rejected`, reason only |
 | Empty fixture queue | No gateway command event | 0 | `empty` |
+| Stub returns a review-shaped body on HTTP 500 | HTTP 500 | 0 | `rejected`, `GATEWAY_HTTP_ERROR` |
 
 Each run prints its persisted scheduler result. On gateway branches the test
 reads the linked command cell's audit record, which records the outbound
 gateway request's `X-Correlation-ID`, request IDs and HTTP status. The
-clean branch checks the exact model prompt allowlist and the same review
+scheduler requires HTTP 200 and matching review IDs before calling the model.
+The clean branch checks the exact model prompt allowlist and the same review
 `runId` across the tick, gateway request and log, model input and report.
 OctoBus returns `evidenceRunId` `run-01` separately. agent-compose also
 assigns its own scheduler history ID to the timer invocation.

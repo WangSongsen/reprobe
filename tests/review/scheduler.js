@@ -1,4 +1,4 @@
-scheduler.interval("tick", function () {
+scheduler.timeout("tick", function () {
     if (TICK.evidenceId === "") return { runId: TICK.runId, status: "empty" };
 
     const step = scheduler.exec({
@@ -8,9 +8,15 @@ scheduler.interval("tick", function () {
     });
     if (!step.success) throw new Error("review transport failure");
 
-    const result = JSON.parse(step.output);
-    if (result.code === "failed_precondition" && result.message === "FIXTURE_INTEGRITY") {
-        return { runId: TICK.runId, status: "rejected", reason: result.message };
+    const { httpStatus, body: result } = JSON.parse(step.output);
+    if (httpStatus !== 200) {
+        const integrityRejected = httpStatus === 400 &&
+            result?.code === "failed_precondition" && result.message === "FIXTURE_INTEGRITY";
+        return {
+            runId: TICK.runId,
+            status: "rejected",
+            reason: integrityRejected ? "FIXTURE_INTEGRITY" : "GATEWAY_HTTP_ERROR",
+        };
     }
     if (result.runId !== TICK.runId || result.evidenceId !== TICK.evidenceId || result.synthetic !== true) {
         throw new Error("review result correlation or provenance mismatch");

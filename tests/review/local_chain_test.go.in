@@ -34,7 +34,7 @@ import (
 //go:embed reprobe_review_scheduler.js
 var evidenceReviewScript string
 
-var evidenceReviewCase = flag.String("case", "", "fixture case: clean, tampered or empty")
+var evidenceReviewCase = flag.String("case", "", "fixture case: clean, tampered, empty or bad-status")
 
 const evidenceReviewAdvisory = "Synthetic fixture reviewed. Preserve the deterministic verdict."
 
@@ -60,6 +60,11 @@ type evidenceReviewGatewayRecord struct {
 	HTTPStatus    int    `json:"httpStatus"`
 	Code          string `json:"code,omitempty"`
 	Reason        string `json:"reason,omitempty"`
+}
+
+type evidenceReviewGatewayResponse struct {
+	HTTPStatus int             `json:"httpStatus"`
+	Body       json.RawMessage `json:"body"`
 }
 
 type evidenceReviewReport struct {
@@ -149,7 +154,11 @@ func (r *evidenceReviewRuntime) ExecStream(ctx context.Context, s *domain.Sandbo
 	if err != nil {
 		return domain.ExecResult{}, err
 	}
-	payload, err := json.Marshal(domain.RuntimeCommandResult{Stdout: string(audit), Output: string(output), Success: true})
+	envelope, err := json.Marshal(evidenceReviewGatewayResponse{HTTPStatus: resp.StatusCode, Body: output})
+	if err != nil {
+		return domain.ExecResult{}, err
+	}
+	payload, err := json.Marshal(domain.RuntimeCommandResult{Stdout: string(audit), Output: string(envelope), Success: true})
 	if err != nil {
 		return domain.ExecResult{}, err
 	}
@@ -165,7 +174,7 @@ var evidenceReviewRunIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 func evidenceReviewGuest(t *testing.T, mode string) *evidenceReviewRuntime {
 	t.Helper()
 	r := &evidenceReviewRuntime{runLogPublicE2ERuntime: &runLogPublicE2ERuntime{alive: make(map[string]bool)}}
-	if mode == "empty" {
+	if mode == "empty" || mode == "bad-status" {
 		return r
 	}
 	addr := os.Getenv("REPROBE_REVIEW_ADDR")
@@ -185,7 +194,7 @@ func evidenceReviewGuest(t *testing.T, mode string) *evidenceReviewRuntime {
 
 func TestReprobeReviewChain(t *testing.T) {
 	mode := *evidenceReviewCase
-	if mode != "clean" && mode != "tampered" && mode != "empty" {
+	if mode != "clean" && mode != "tampered" && mode != "empty" && mode != "bad-status" {
 		t.Fatal("use the repository local-chain.sh launcher")
 	}
 	var nonce [8]byte
@@ -242,6 +251,21 @@ func TestReprobeReviewChain(t *testing.T) {
 	t.Setenv("LLM_API_PROTOCOL", "chat_completions")
 	t.Setenv("LLM_MODEL", "synthetic")
 	runtime := evidenceReviewGuest(t, mode)
+	if mode == "bad-status" {
+		gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var got evidenceReviewRequest
+			err := json.NewDecoder(r.Body).Decode(&got)
+			if err != nil || r.Method != http.MethodPost || r.URL.Path != evidenceReviewPath ||
+				got != input || r.Header.Get("X-Correlation-ID") != runID {
+				t.Errorf("unexpected fixed gateway request: input=%+v err=%v", got, err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write(promptJSON)
+		}))
+		t.Cleanup(gateway.Close)
+		runtime.endpoint, runtime.token = gateway.URL+evidenceReviewPath, "local-only"
+	}
 	s := newPublicE2EService(t, runtime)
 	s.config.LLMAPIEndpoint, s.config.LLMAPIKey = model.URL+"/v1", "local-only"
 	if err := loadLLMConfig(s.ctx, s.config, do.MustInvoke[*configstore.ConfigStore](s.di)); err != nil {
@@ -263,7 +287,14 @@ func TestReprobeReviewChain(t *testing.T) {
 	do.MustInvoke[*schedulers.Controller](s.di).Start()
 	run := waitForEvidenceReview(t, s, project)
 	elapsed := run.GetStartedAt().AsTime().Sub(start)
-	if run.GetTriggerKind() != v2.TriggerKind_TRIGGER_KIND_INTERVAL || run.GetTriggerSource() != "interval:1000" ||
+	wantModelCalls := int32(0)
+	if mode == "clean" {
+		wantModelCalls = 1
+	}
+	if modelCalls.Load() != wantModelCalls {
+		t.Fatalf("model calls=%d, want %d for %s: scheduler run=%v", modelCalls.Load(), wantModelCalls, mode, run)
+	}
+	if run.GetTriggerKind() != v2.TriggerKind_TRIGGER_KIND_TIMEOUT || run.GetTriggerSource() != "timeout:1000" ||
 		run.GetStatus() != v2.SchedulerRunStatus_SCHEDULER_RUN_STATUS_SUCCEEDED {
 		t.Fatalf("unexpected native timer run: %v", run)
 	}
@@ -273,21 +304,22 @@ func TestReprobeReviewChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gatewayLog string
-	var commands, completedLLM, calls int32
+	var commands, completedLLM int32
 	wantReport := evidenceReviewReport{RunID: runID, Status: "empty"}
 	wantGateway := evidenceReviewGatewayRecord{evidenceReviewRequest: input, CorrelationID: runID}
 	switch mode {
 	case "clean":
-		commands, completedLLM, calls = 1, 1, 1
+		commands, completedLLM = 1, 1
 		wantGateway.HTTPStatus = 200
 		wantReport = evidenceReviewReport{RunID: runID, Status: "reviewed", Review: &wantReview, Advisory: evidenceReviewAdvisory}
 	case "tampered":
 		commands = 1
 		wantGateway.HTTPStatus, wantGateway.Code, wantGateway.Reason = 400, "failed_precondition", "FIXTURE_INTEGRITY"
 		wantReport = evidenceReviewReport{RunID: runID, Status: "rejected", Reason: "FIXTURE_INTEGRITY"}
-	}
-	if modelCalls.Load() != calls {
-		t.Fatalf("model calls=%d, want %d for %s", modelCalls.Load(), calls, mode)
+	case "bad-status":
+		commands = 1
+		wantGateway.HTTPStatus = http.StatusInternalServerError
+		wantReport = evidenceReviewReport{RunID: runID, Status: "rejected", Reason: "GATEWAY_HTTP_ERROR"}
 	}
 	for _, event := range events.Msg.GetEvents() {
 		if event.GetRunId() != run.GetRunId() {
