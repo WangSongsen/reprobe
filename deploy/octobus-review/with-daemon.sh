@@ -70,7 +70,9 @@ test_node -p "require('node:crypto').randomBytes(32).toString('hex')" > "$tmp/ca
 # environment needed for this disposable run and keep its cwd in private state.
 (
   cd "$tmp"
-  exec env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" OCTOBUS_BOOTSTRAP_ADMIN_TOKEN="$admin" \
+  exec env -i PATH="$PATH" TMPDIR="$tmp" OCTOBUS_BOOTSTRAP_ADMIN_TOKEN="$admin" \
+    npm_config_cache="$tmp/npm-cache" npm_config_userconfig="$tmp/npmrc" \
+    npm_config_globalconfig="$tmp/npm-globalrc" \
     "$octobus" --addr "$addr" serve --data-dir "$tmp/data" \
     --http-header-forward= --runtime-hardening off
 ) > "$tmp/daemon.log" 2>&1 &
@@ -78,7 +80,7 @@ pid=$!
 
 octo() (
   cd "$tmp"
-  env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" OCTOBUS_ADMIN_TOKEN="$admin" \
+  env -i PATH="$PATH" TMPDIR="$tmp" OCTOBUS_ADMIN_TOKEN="$admin" \
     "$octobus" --addr "$addr" "$@"
 )
 
