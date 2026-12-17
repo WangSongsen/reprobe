@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
 // PeekState is a read-only observation of a run resolved by its idempotency
@@ -85,7 +87,7 @@ func (s *Store) Peek(taskID, normalizedTaskHash, knowledgeVersion string) (PeekS
 // HasAdvisory reports whether a validated advisory is staged for the run.
 // Missing staging is not an error: the model may still produce it.
 func (s *Store) HasAdvisory(runID string) (bool, error) {
-	if !identifierRe.MatchString(runID) {
+	if !domain.ValidIdentifier(runID) {
 		return false, fmt.Errorf("%w: invalid run id", ErrInvalidInput)
 	}
 	s.mu.Lock()

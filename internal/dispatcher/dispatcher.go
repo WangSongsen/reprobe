@@ -63,7 +63,7 @@ type Decision struct {
 const (
 	reasonNoWork             = "no_work"
 	reasonProbeInFlight      = "probe_in_flight"
-	reasonLeaseStuck         = "lease_ownerless"
+	reasonLeaseOwnerless     = "lease_ownerless"
 	reasonLeaseOwnerMismatch = "lease_owner_mismatch"
 	reasonLeaseIntegrity     = "lease_integrity"
 	reasonRunTampered        = "run_tampered"
@@ -120,7 +120,7 @@ func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 		if rec.LeaseInvalid {
 			code, class = reasonLeaseIntegrity, errClassLeaseIntegrity
 		} else if rec.Ownerless {
-			code, class = reasonLeaseStuck, errClassLeaseOwnerless
+			code, class = reasonLeaseOwnerless, errClassLeaseOwnerless
 		} else if rec.OwnerMismatch {
 			code, class = reasonLeaseOwnerMismatch, errClassLeaseIntegrity
 		}
@@ -195,8 +195,10 @@ func (d *Dispatcher) claimInboxTask(t taskEntry) (Decision, error) {
 	switch state {
 	case artifacts.PeekCompleted:
 		// The completed run verifies: archive the re-enqueued task and reuse
-		// the result. No lease, no model, no target contact.
-		if err := moveTask(d.cfg.TasksDir, "inbox", t.name, "done", t.name); err != nil {
+		// the result. No lease, no model, no target contact. The inbox name
+		// is arbitrary, so the archive canonicalizes it to {handle}.json —
+		// the same invariant the claim path enforces for processing/.
+		if err := moveTask(d.cfg.TasksDir, "inbox", t.name, "done", t.handle+".json"); err != nil {
 			return Decision{}, err
 		}
 		return Decision{Action: ActionArchiveDone, TaskHandle: taskID}, nil
@@ -250,37 +252,27 @@ type taskEntry struct {
 
 // inboxTasks scans and validates the inbox, quarantining bypass files.
 func (d *Dispatcher) inboxTasks() ([]taskEntry, error) {
-	entries, err := d.scanDir("inbox")
-	if err != nil {
-		return nil, err
-	}
-	var tasks []taskEntry
-	for _, e := range entries {
-		parsed, err := d.validateTaskFile("inbox", e)
-		if err != nil {
-			if qerr := d.quarantine("inbox", e); qerr != nil {
-				return nil, qerr
-			}
-			continue
-		}
-		tasks = append(tasks, parsed)
-	}
-	sortEntries(tasks)
-	return tasks, nil
+	return d.validatedTasks("inbox")
 }
 
 // processingTasks scans and validates the processing directory. A task that
 // became invalid while claimed is quarantined: it must never reach a model.
 func (d *Dispatcher) processingTasks() ([]taskEntry, error) {
-	entries, err := d.scanDir("processing")
+	return d.validatedTasks("processing")
+}
+
+// validatedTasks scans one state directory, quarantining malformed task
+// files, and returns the surviving entries in FIFO order.
+func (d *Dispatcher) validatedTasks(state string) ([]taskEntry, error) {
+	entries, err := d.scanDir(state)
 	if err != nil {
 		return nil, err
 	}
 	var tasks []taskEntry
 	for _, e := range entries {
-		parsed, err := d.validateTaskFile("processing", e)
+		parsed, err := d.validateTaskFile(state, e)
 		if err != nil {
-			if qerr := d.quarantine("processing", e); qerr != nil {
+			if qerr := d.quarantine(state, e); qerr != nil {
 				return nil, qerr
 			}
 			continue

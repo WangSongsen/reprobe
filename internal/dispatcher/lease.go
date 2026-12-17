@@ -1,7 +1,6 @@
 package dispatcher
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"github.com/WangSongsen/reprobe/internal/artifacts"
 )
 
 // probeLease is the single active-probe record (design §11.1). It is created
@@ -65,6 +66,10 @@ func (d *Dispatcher) acquireLease(taskOwner string) error {
 	if err != nil {
 		return err
 	}
+	// A failed write tears the partial lease down. The remove is safe only
+	// because O_EXCL created the file in this call alone: no other dispatcher
+	// can hold or have replaced it, so the cleanup can never destroy a
+	// competing process's lease.
 	if _, err := f.Write(raw); err != nil {
 		f.Close()
 		os.Remove(path)
@@ -119,7 +124,10 @@ func (d *Dispatcher) ReconcileLease(_ context.Context) (ReconcileResult, error) 
 		return ReconcileResult{}, nil
 	}
 	if err != nil {
-		return ReconcileResult{}, err
+		// Unreadable or strict-decode rejected (unknown fields, duplicate
+		// keys, trailing data): the lease cannot be trusted. It fails closed
+		// as invalid and is never auto-removed (design §11.2.3).
+		return ReconcileResult{LeaseExists: true, LeaseInvalid: true}, nil
 	}
 	res := ReconcileResult{LeaseExists: true}
 	if lease.SchemaVersion != leaseSchemaVersion ||
@@ -169,9 +177,7 @@ func (d *Dispatcher) readLease() (probeLease, error) {
 		return probeLease{}, err
 	}
 	var lease probeLease
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&lease); err != nil {
+	if err := artifacts.DecodeStrict(raw, &lease); err != nil {
 		return probeLease{}, fmt.Errorf("lease: malformed: %w", err)
 	}
 	return lease, nil

@@ -79,8 +79,8 @@ func TestPeekTamperedFailsClosed(t *testing.T) {
 	t.Parallel()
 	store, _ := openStore(t)
 	_, runID := probeRun(t, store)
-	flipByte(t, store.runDir(runID)+"/core/evidence.json", 12)
-	defer restoreByte(t, store.runDir(runID)+"/core/evidence.json", 12, 0)
+	orig := flipByte(t, store.runDir(runID)+"/core/evidence.json", 12)
+	defer restoreByte(t, store.runDir(runID)+"/core/evidence.json", 12, orig)
 	if _, _, err := store.Peek(testTaskID, testHash, testVersion); !errors.Is(err, ErrTampered) {
 		t.Fatalf("Peek tampered = %v, want ErrTampered", err)
 	}

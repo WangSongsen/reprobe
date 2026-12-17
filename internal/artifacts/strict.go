@@ -12,11 +12,18 @@ import (
 // keys, trailing data and non-string object keys are all rejected, so a
 // modified marker or manifest can never pass by adding or shadowing members.
 //
-// Contract: decodeStrict only enforces shape. It reports no error for a
+// Contract: DecodeStrict only enforces shape. It reports no error for a
 // top-level JSON null (which decodes into a zero struct), so callers must
 // always validate business invariants afterwards — every production call
 // site pairs it with a valid() check before trusting the result.
 var errMalformedJSON = errors.New("malformed json")
+
+// DecodeStrict is the exported entry point of the strict decoder, so callers
+// outside the artifacts package (e.g. the dispatcher's probe lease) share
+// the same contract instead of maintaining a second parser.
+func DecodeStrict(raw []byte, dst any) error {
+	return decodeStrict(raw, dst)
+}
 
 func decodeStrict(raw []byte, dst any) error {
 	if !utf8.Valid(raw) {

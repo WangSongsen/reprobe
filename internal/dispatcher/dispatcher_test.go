@@ -142,6 +142,20 @@ func probeCompleteRunForTask(t *testing.T, store *artifacts.Store, task []byte) 
 	return taskID, run.ID()
 }
 
+// stageAdvisoryFor stages a minimal advisory on the probe-complete run of
+// task: Begin must resume (not probe) the existing run before staging.
+func stageAdvisoryFor(t *testing.T, store *artifacts.Store, task []byte) {
+	t.Helper()
+	taskID, hash := keyFor(t, task)
+	run, action, err := store.Begin(taskID, hash, testVersion)
+	if err != nil || action != artifacts.ActionResume {
+		t.Fatalf("Begin for staging = (%v, %v), want ActionResume", action, err)
+	}
+	if err := run.StageAdvisory([]byte(`{"summary":"ok"}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func writeFile(t *testing.T, path string, data []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -379,15 +393,7 @@ func TestNextProcessingAdvisoryStagedNoModel(t *testing.T) {
 	d, tasksRoot, _, store := newEnv(t)
 	task := taskFixture(t, "task-01", "2026-12-15T08:00:00Z")
 	taskID, runID := probeCompleteRunForTask(t, store, task)
-	taskID2, hash2 := keyFor(t, task)
-	run, action, err := store.Begin(taskID2, hash2, testVersion)
-	if err != nil || action != artifacts.ActionResume {
-		t.Fatalf("Begin for staging = (%v, %v), want ActionResume", action, err)
-	}
-	if err := run.StageAdvisory([]byte(`{"summary":"ok"}`)); err != nil {
-		t.Fatal(err)
-	}
-	_ = runID
+	stageAdvisoryFor(t, store, task)
 	writeFile(t, filepath.Join(tasksRoot, "processing", taskID+".json"), task)
 
 	dec, err := d.Next(t.Context())
@@ -580,14 +586,7 @@ func TestNextInboxProbeCompleteAdvisoryStaged(t *testing.T) {
 	d, tasksRoot, _, store := newEnv(t)
 	task := taskFixture(t, "task-01", "2026-12-15T08:00:00Z")
 	taskID, runID := probeCompleteRunForTask(t, store, task)
-	taskID2, hash2 := keyFor(t, task)
-	run, action, err := store.Begin(taskID2, hash2, testVersion)
-	if err != nil || action != artifacts.ActionResume {
-		t.Fatalf("Begin for staging = (%v, %v), want ActionResume", action, err)
-	}
-	if err := run.StageAdvisory([]byte(`{"summary":"ok"}`)); err != nil {
-		t.Fatal(err)
-	}
+	stageAdvisoryFor(t, store, task)
 	writeFile(t, filepath.Join(tasksRoot, "inbox", "task-01.json"), task)
 
 	dec, err := d.Next(t.Context())
@@ -624,6 +623,32 @@ func TestNextMalformedLeaseFailsClosed(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(tasksRoot, "inbox", "task-01.json")); err != nil {
 			t.Fatalf("inbox task claimed despite %s lease: %v", name, err)
+		}
+	}
+}
+
+// TestReconcileLeaseStrictParsing pins the strict lease decode contract: the
+// lease parser must reject duplicate keys and trailing data the same way the
+// artifact store rejects them (artifacts.DecodeStrict), classifying the lease
+// invalid instead of trusting either payload.
+func TestReconcileLeaseStrictParsing(t *testing.T) {
+	t.Parallel()
+	d, _, _, _ := newEnv(t)
+	leasePath := filepath.Join(d.cfg.StateDir, "probe-lease.json")
+	for name, raw := range map[string]string{
+		"duplicate-run-owner": `{"schema_version":"reprobe.probe-lease.v1","task_owner":"task-01","run_owner":"run-a","run_owner":"run-b","claimed_at":"2026-12-15T08:00:00Z"}`,
+		"trailing-garbage":    `{"schema_version":"reprobe.probe-lease.v1","task_owner":"task-01","run_owner":"","claimed_at":"2026-12-15T08:00:00Z"} trailing`,
+	} {
+		writeFile(t, leasePath, []byte(raw))
+		rec, err := d.ReconcileLease(t.Context())
+		if err != nil {
+			t.Fatalf("%s: ReconcileLease error = %v, want LeaseInvalid classification", name, err)
+		}
+		if !rec.LeaseExists || !rec.LeaseInvalid || rec.Reclaimed {
+			t.Fatalf("%s: ReconcileLease = %+v, want LeaseExists && LeaseInvalid", name, rec)
+		}
+		if _, err := os.Stat(leasePath); err != nil {
+			t.Fatalf("%s: invalid lease was auto-removed: %v", name, err)
 		}
 	}
 }

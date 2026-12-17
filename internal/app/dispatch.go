@@ -44,7 +44,7 @@ func DispatchNext(ctx context.Context, cfg DispatchConfig) (dispatcher.Decision,
 		KnowledgeVersion: rules.KnowledgeVersion(),
 	})
 	if err != nil {
-		return dispatcher.Decision{}, err
+		return dispatcher.Decision{}, fmt.Errorf("create dispatcher: %w", err)
 	}
 	return d.Next(ctx)
 }
