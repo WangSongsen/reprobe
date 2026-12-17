@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "vitest";
 
 test("complete acceptance status distinguishes local failure from pending acceptance", async () => {
@@ -35,12 +37,44 @@ test("missing Node reports a failed bootstrap as JSON", () => {
   assert.equal(JSON.parse(result.stdout).exitCode, 1);
 });
 
+test("Node starts without inherited preload options or module search paths", () => {
+  const bin = mkdtempSync(join(tmpdir(), "reprobe-verify-node-"));
+  try {
+    const shim = [
+      "#!/bin/bash",
+      'if [[ -n "${NODE_OPTIONS+x}" || -n "${NODE_PATH+x}" ]]; then',
+      '  echo "inherited Node startup environment" >&2',
+      "  exit 64",
+      "fi",
+      `echo '{"bootstrap":"clean"}'`,
+      "",
+    ].join("\n");
+    writeFileSync(join(bin, "node"), shim, { mode: 0o700 });
+
+    const result = spawnSync("/bin/bash", ["scripts/verify-all.sh"], {
+      env: {
+        ...process.env,
+        PATH: [bin, process.env.PATH].join(delimiter),
+        NODE_OPTIONS: "--require ./never-load-this-bootstrap-test-module",
+        NODE_PATH: "/unused-module-search-path",
+      },
+      encoding: "utf8",
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { bootstrap: "clean" });
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
 test("public trace lists the approved requirements exactly once", async () => {
   const { validateTrace } = await import("./verify-all.mjs");
   const trace = readFileSync(new URL("../docs/requirements.md", import.meta.url), "utf8");
   assert.equal(validateTrace(trace).size, 64);
   const row = trace.match(/^\| FR-001 \|.*$/m)[0];
   assert.throws(() => validateTrace(trace + "\n" + row), /duplicate.*FR-001/);
+  assert.throws(() => validateTrace(trace + "\n " + row), /duplicate.*FR-001/);
   assert.throws(() => validateTrace(trace.replace(row, "")), /missing.*FR-001/);
   assert.throws(() => validateTrace(trace.replace(row, row.replace("FR-001", "FR-900"))), /unknown.*FR-900/);
   assert.throws(() => validateTrace(trace.replace(row, row.replace("unverified", "verified"))), /status.*FR-001/);

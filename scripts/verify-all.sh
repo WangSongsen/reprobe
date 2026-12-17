@@ -8,4 +8,6 @@ if ! command -v node >/dev/null; then
 fi
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+# Clear startup settings before Node can act on them.
+unset NODE_OPTIONS NODE_PATH
 exec node scripts/verify-all.mjs

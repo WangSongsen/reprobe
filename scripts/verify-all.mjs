@@ -33,7 +33,8 @@ const checkIDs = new Set(checks.map(([id]) => id));
 
 export function validateTrace(markdown) {
   const entries = new Map();
-  for (const line of markdown.split(/\r?\n/)) {
+  for (const row of markdown.split(/\r?\n/)) {
+    const line = row.trimStart();
     const id = line.match(/^\|\s*([A-Z]+-\d+)\s*\|/)?.[1];
     if (!id) continue;
     if (!approvedIDs.has(id)) throw new Error(`unknown requirement ${id}`);
