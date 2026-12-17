@@ -28,3 +28,6 @@ id_rsa
 
 # Installed npm dependencies.
 node_modules/
+
+# Lab E2E driver build output (tests/e2e/lab_driver.ts compiled by tsc).
+tests/e2e/.lab-dist/
