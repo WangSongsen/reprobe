@@ -149,3 +149,56 @@ ERROR: failed to do request: Head "https://registry-1.docker.io/v2/chaitin/octob
 Task 11 must verify each official index and Linux arm64 child manifest,
 record the immutable digests and change the image gate before any image
 use. The local Go and Node checks can proceed independently.
+
+## Offline fallback: pinned archive build (lab, appended 2026-12-17 UTC)
+
+The registry inspection above never completed and no registry is
+reachable from this host, so official image digests remain unverified
+and `make check-images` stays red. The Docker lab still needs a
+MediaMTX image; the decision is to build one locally from the locked
+upstream tarball and never consume any image by tag.
+
+- Archive: `.reprobe/mediamtx_v1.22.1_linux_arm64.tar.gz`, sha256
+  `8e87db9faa4f875a1edbae708cfc817ded30ea24a0a249a7f30ae46015d53bf7`
+  (matches the official checksums file, see above).
+- Image: `reprobe-lab/mediamtx:1.22.1-pinned`, built by
+  `deploy/lab/rebuild-mediamtx.sh` on top of the locally present
+  `arm64v8/ubuntu:22.04` base with `--network=none` (no registry, no
+  apt, no network access). The Dockerfile installs the tarball binary
+  at `/usr/local/bin/mediamtx`, ships the upstream `mediamtx.yml`,
+  exposes 8554 and labels the image with the archive sha256
+  (`reprobe.archive-sha256`). The script verifies the archive digest
+  on every run and skips the build when an image with the matching
+  label and entrypoint already exists; `--force` rebuilds. Registry
+  digests remain deferred: the image gate stays red until verified
+  platform digests replace the block.
+- Static track: every lab MediaMTX target serves a fixed `/stream`
+  path through the `alwaysAvailable` mode — with no publisher
+  connected, mediamtx plays its built-in offline H264 segment on
+  repeat, so an authorized DESCRIBE stably returns `200` + parseable
+  SDP (H264/90000) instead of `404`. Recorded-playback sources and
+  pre-publishing containers were rejected after testing: no local
+  image provides ffmpeg, and the spec mandates a static H264 track
+  without a fake publisher.
+- Digest contract: mediamtx v1.22.1 (gortsplib) sends `nonce=""` in
+  its RTSP Digest challenge and rejects RFC-compliant client digest
+  responses, while the probe implements RFC 7616 strictly and refuses
+  empty nonces. `rtsp-weak`/`rtsp-fixed` therefore run a
+  digest-terminating front (`deploy/lab/rtsp-digest-front.py`,
+  Python stdlib only) that presents a non-empty-nonce challenge
+  (realm `ipcam`, matching mediamtx), validates credentials locally —
+  rejected requests never reach MediaMTX (spec 9.1) — and relays
+  authorized DESCRIBE to a shared anonymous MediaMTX backend for the
+  real SDP.
+- Observed matrix (2026-12-17 UTC, via `deploy/lab/verify-rtsp.sh`,
+  raw DESCRIBE probes from inside the lab network): rtsp-weak
+  anonymous `401` + Digest challenge; historical creds `200` + SDP;
+  wrong password `401`; rtsp-fixed historical creds `401`;
+  rtsp-noauth anonymous `200` + SDP; rtsp-blackhole accepts TCP and
+  stays silent. All six probes pass.
+- Isolation: the compose file declares an `internal: true` bridge with
+  no published ports; services run with read-only root filesystems,
+  dropped capabilities, no-new-privileges and non-root users.
+  Credentials are fake test-only values injected via environment
+  variables with `${VAR:-default}` placeholders; no secret is
+  hardcoded in the compose file or committed configs.

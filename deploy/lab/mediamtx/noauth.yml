@@ -1,0 +1,20 @@
+# MediaMTX config for rtsp-noauth: anonymous read access and the
+# static always-available H264 track on /stream (spec 10).
+api: false
+rtsp: true
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+metrics: false
+pprof: false
+moq: false
+
+# The default authInternalUsers (user "any" with publish/read/playback
+# on every path) is intentionally left in place: an anonymous DESCRIBE
+# succeeds without any challenge.
+paths:
+  stream:
+    alwaysAvailable: true
+    alwaysAvailableTracks:
+      - codec: H264
