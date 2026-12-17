@@ -1,0 +1,15 @@
+{
+  "name": "octobus-evidence-review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.14.0"
+  },
+  "bin": {
+    "evidence-review": "bin/evidence-review.js"
+  },
+  "dependencies": {
+    "@chaitin-ai/octobus-sdk": "0.6.2"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "chaitin.octobus.service.v1",
+  "name": "evidence-review",
+  "proto": {
+    "roots": ["proto"],
+    "files": ["proto/reprobereview/v1/review.proto"]
+  }
+}

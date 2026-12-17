@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package reprobereview.v1;
+
+service EvidenceReviewService {
+  rpc Review(ReviewRequest) returns (ReviewResult);
+}
+
+// run_id is a review correlation ID. bundle-01 is the only accepted evidence_id.
+message ReviewRequest {
+  string run_id = 1;
+  string evidence_id = 2;
+}
+
+message ReviewResult {
+  string run_id = 1;
+  string evidence_id = 2;
+  string evidence_run_id = 3;
+  string verdict = 4;
+  string reason_code = 5;
+  repeated string evidence_refs = 6;
+  repeated string rule_ids = 7;
+  string knowledge_version = 8;
+  bool synthetic = 9;
+}
