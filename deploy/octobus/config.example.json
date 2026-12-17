@@ -1,0 +1,20 @@
+{
+  "allowlist": [
+    { "host": "rtsp-weak.lab.internal", "port": 8554, "path": "/stream" },
+    { "host": "rtsp-fixed.lab.internal", "port": 8554, "path": "/stream" },
+    { "host": "rtsp-noauth.lab.internal", "port": 8554, "path": "/stream" },
+    { "host": "rtsp-blackhole.lab.internal", "port": 8554, "path": "/stream" }
+  ],
+  "special_hosts": [
+    "rtsp-weak.lab.internal",
+    "rtsp-fixed.lab.internal",
+    "rtsp-noauth.lab.internal",
+    "rtsp-blackhole.lab.internal"
+  ],
+  "budgets": {
+    "round_trip_timeout_ms": 3000,
+    "total_timeout_ms": 20000,
+    "max_credential_groups": 3,
+    "max_network_round_trips": 6
+  }
+}

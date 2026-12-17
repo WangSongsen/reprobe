@@ -1,0 +1,10 @@
+{
+  "schema": "chaitin.octobus.service.v1",
+  "name": "rtsp-evidence",
+  "proto": {
+    "roots": ["proto"],
+    "files": ["proto/reprobe/v1/reprobe.proto"]
+  },
+  "configSchema": "config.schema.json",
+  "secretSchema": "secret.schema.json"
+}

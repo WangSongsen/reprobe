@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "rtsp-evidence instance config",
+  "description": "Instance config (design 2026-12-15 §5.2): the precise target allowlist, internal service-name exceptions and non-amplifiable budgets. Strict loader (octobus/rtsp-evidence/src/config.ts) rejects unknown fields at every level; this schema mirrors those rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["allowlist"],
+  "properties": {
+    "allowlist": {
+      "description": "Exact targets the capability may probe. Credentials additionally bind to scope_id + host + port + path (see secret schema).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host", "port", "path"],
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "pattern": "^[A-Za-z0-9:][A-Za-z0-9._:-]*$"
+          },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^/[^\u0000-\u001f\u007f]*$"
+          }
+        }
+      }
+    },
+    "special_hosts": {
+      "description": "Internal service names exempt from the private-address denial (docker lab: container names). Hostnames only, never IP literals.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+      }
+    },
+    "budgets": {
+      "description": "Probe budgets. The service caps request values at these; a task can never amplify them.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "round_trip_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 3000 },
+        "total_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 20000 },
+        "max_credential_groups": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "max_network_round_trips": { "type": "integer", "minimum": 1, "maximum": 6 }
+      }
+    }
+  }
+}

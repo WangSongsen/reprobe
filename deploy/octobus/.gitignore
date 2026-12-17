@@ -1,0 +1,4 @@
+# Real instance credentials and tokens never enter the repository.
+config.json
+secret.json
+*.token

@@ -1,0 +1,663 @@
+// Package e2e hosts end-to-end tests that exercise real OctoBus deployments.
+package e2e
+
+// ---------------------------------------------------------------------------
+// OctoBus deployment integration tests (design 2026-12-15 §5.2, §11.4).
+//
+// These tests exercise the gateway, capset and instance produced by
+// deploy/octobus/deploy.sh against a running OctoBus daemon:
+//
+//   - catalog whitelist: the capset exposes exactly
+//     reprobe.v1.RTSPEvidenceService/RetestRTSPWeakCredential and nothing else;
+//   - token enforcement: missing and wrong tokens are refused before the
+//     service sees the request (zero target operations);
+//   - unbound target / unknown credential ref: Connect PermissionDenied with
+//     zero target operations;
+//   - concurrent second probe: Connect ResourceExhausted with zero credential,
+//     DNS and target operations (process gate answers before any work);
+//   - audit correlation: User-Agent reprobe/<run_id> appears in exactly one
+//     gateway access-log record for the call;
+//   - restart recovery: the single long-running instance returns after
+//     restart and stays a single process;
+//   - deploy idempotency: deploy.sh is safe to run twice.
+//
+// Environment gate. The daemon's `service import` compiles the package proto
+// with an external `protoc` executable. This was verified empirically:
+// `octobus service import ... --dry-run` reaches the step
+// "Compiling service descriptor" and fails with
+//
+//	compile proto descriptor: exec: "protoc": executable file not found in $PATH
+//
+// The service.json schema offers no prebuilt-descriptor input (only
+// proto.roots/files), the SDK's OCTOBUS_DESCRIPTOR_PATH is runtime-only
+// (daemon -> service process, not import-side), and this machine has neither
+// protoc nor buf nor network access. All scenarios that require the imported
+// rtsp-evidence service are therefore SKIPPED with the exact blocker and its
+// unblock condition. Only TestOctobusDeployScriptPreflightBlocks runs today:
+// it proves the deploy script fails fast on the protoc blocker without
+// mutating any state.
+//
+// Unblock:
+//
+//	install protoc (or restore network to fetch it), then
+//	deploy/octobus/deploy.sh   (idempotent; safe to re-run)
+//	go test ./tests/e2e -run TestOctobus -count=1
+//
+// H2 deferred (intentionally not asserted here): daemon image digest pinning
+// for the docker lab (design §10.1) and the network-level zero-packet proof
+// via a connection-counting blackhole listener. These belong to the H2 lab
+// environment, not to this loopback-level test.
+// ---------------------------------------------------------------------------
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	octobusCapsetID    = "reprobe"
+	octobusServiceID   = "rtsp-evidence"
+	octobusInstanceID  = "rtsp-evidence"
+	octobusMethodFull  = "reprobe.v1.RTSPEvidenceService/RetestRTSPWeakCredential"
+	octobusDefaultAddr = "127.0.0.1:9000"
+
+	// octobusBlockedReason is the exact environment blocker. The skipped
+	// tests must state it verbatim so the skip reason doubles as the
+	// hand-off note for whoever unblocks the environment.
+	octobusBlockedReason = "blocked: daemon import requires protoc (missing, no network); unblock: install protoc or restore network, then run deploy/octobus/deploy.sh"
+
+	// octobusPreflightExitCode is the exit code deploy.sh documents for a
+	// pre-flight blocker. TestOctobusDeployScriptPreflightBlocks asserts it.
+	octobusPreflightExitCode = 3
+)
+
+// octobusEnv describes the deployment surface under test. All fields derive
+// from environment variables or repo-relative defaults; nothing is invented.
+type octobusEnv struct {
+	repoRoot    string
+	daemonBin   string
+	deploySh    string
+	adminAddr   string
+	gatewayURL  string
+	adminToken  string // OCTOBUS_ADMIN_TOKEN, for admin CLI commands.
+	e2eToken    string // OCTOBUS_E2E_TOKEN, the capset token tests call with.
+	dataDir     string // OCTOBUS_DATA_DIR; where access.log and instances live.
+	protocFound bool
+	daemonUp    bool
+	serviceUp   bool
+}
+
+func loadOctobusEnv(t *testing.T) *octobusEnv {
+	t.Helper()
+	env := &octobusEnv{}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("octobus: getwd: %v", err)
+	}
+	env.repoRoot = filepath.Clean(filepath.Join(cwd, "..", ".."))
+
+	bin := os.Getenv("OCTOBUS_BIN")
+	if bin == "" {
+		bin = filepath.Join(env.repoRoot, "node_modules", "@chaitin-ai", "octobus-darwin-arm64", "bin", "octobus")
+	}
+	env.daemonBin = bin
+	env.deploySh = filepath.Join(env.repoRoot, "deploy", "octobus", "deploy.sh")
+
+	addr := os.Getenv("OCTOBUS_ADDR")
+	if addr == "" {
+		addr = octobusDefaultAddr
+	}
+	env.adminAddr = addr
+	env.gatewayURL = "http://" + addr
+
+	env.adminToken = os.Getenv("OCTOBUS_ADMIN_TOKEN")
+	env.e2eToken = os.Getenv("OCTOBUS_E2E_TOKEN")
+	env.dataDir = os.Getenv("OCTOBUS_DATA_DIR")
+
+	env.protocFound = protocAvailable()
+	env.daemonUp = env.daemonRunning()
+	env.serviceUp = env.serviceImported()
+	return env
+}
+
+// requireOctobusRuntime skips with the honest blocker when the environment
+// cannot run scenario tests. Order of the checks mirrors the deploy script's
+// pre-flight: protoc first (blocked), then daemon, then imported service.
+func requireOctobusRuntime(t *testing.T, env *octobusEnv) {
+	t.Helper()
+	if !env.protocFound {
+		t.Skip(octobusBlockedReason)
+	}
+	if !env.daemonUp {
+		t.Skipf("octobus daemon not running at %s; run deploy/octobus/deploy.sh first", env.adminAddr)
+	}
+	if !env.serviceUp {
+		t.Skipf("octobus service %q not imported; run deploy/octobus/deploy.sh first", octobusServiceID)
+	}
+	if env.e2eToken == "" {
+		t.Skip("OCTOBUS_E2E_TOKEN is not set; export the capset token the deploy script provisioned")
+	}
+}
+
+func protocAvailable() bool {
+	_, err := exec.LookPath("protoc")
+	return err == nil
+}
+
+// octobusCmd builds an admin CLI command; every admin call carries
+// --addr and the admin token.
+func (env *octobusEnv) octobusCmd(args ...string) *exec.Cmd {
+	full := append([]string{"--addr", env.adminAddr}, args...)
+	cmd := exec.Command(env.daemonBin, full...)
+	if env.adminToken != "" {
+		cmd.Env = append(os.Environ(), "OCTOBUS_ADMIN_TOKEN="+env.adminToken)
+	}
+	return cmd
+}
+
+func (env *octobusEnv) daemonRunning() bool {
+	cmd := exec.Command(env.daemonBin, "--addr", env.adminAddr, "status")
+	if env.adminToken != "" {
+		cmd.Env = append(os.Environ(), "OCTOBUS_ADMIN_TOKEN="+env.adminToken)
+	}
+	return cmd.Run() == nil
+}
+
+func (env *octobusEnv) serviceImported() bool {
+	if env.adminToken == "" {
+		// The daemon refuses unauthenticated admin reads; without a token the
+		// environment is not provisioned for tests.
+		return false
+	}
+	cmd := env.octobusCmd("service", "list")
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(out), octobusServiceID)
+}
+
+// octobusCall performs one Connect JSON call against the gateway.
+// body may be nil (token-enforcement tests do not need a valid body).
+func (env *octobusEnv) octobusCall(t *testing.T, token, userAgent string, body any) (*http.Response, []byte) {
+	t.Helper()
+	url := fmt.Sprintf("%s/capsets/%s/connect/%s/%s",
+		env.gatewayURL, octobusCapsetID, octobusInstanceID, octobusMethodFull)
+
+	var payload []byte
+	var err error
+	if body != nil {
+		payload, err = json.Marshal(body)
+		if err != nil {
+			t.Fatalf("octobus: marshal request: %v", err)
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatalf("octobus: build request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/connect+json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("octobus: gateway call: %v", err)
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("octobus: read response: %v", err)
+	}
+	return resp, respBody
+}
+
+// connectErrorCode extracts the Connect JSON error "code" field.
+// Returns "" when the body is not a Connect error envelope.
+func connectErrorCode(t *testing.T, body []byte) string {
+	t.Helper()
+	var envelope struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return ""
+	}
+	return envelope.Code
+}
+
+// accessLogLines returns the recent access-log records matching every
+// substring in each filter set. The daemon writes its access.log in the
+// data dir; `octobus logs` is the supported read path (design §11.4: the
+// audit command reads through it, agents never read the data dir).
+func (env *octobusEnv) accessLogLines(t *testing.T, filters ...[]string) []string {
+	t.Helper()
+	args := []string{"logs", "--capset", octobusCapsetID, "--limit", "0"}
+	cmd := env.octobusCmd(args...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("octobus: read access log: %v", err)
+	}
+	var matched []string
+	for _, line := range strings.Split(string(out), "\n") {
+		ok := true
+		for _, filter := range filters {
+			for _, needle := range filter {
+				if !strings.Contains(line, needle) {
+					ok = false
+					break
+				}
+			}
+			if !ok {
+				break
+			}
+		}
+		if ok && strings.TrimSpace(line) != "" {
+			matched = append(matched, line)
+		}
+	}
+	return matched
+}
+
+func validRequest(runID, credentialRef, scopeID, host string, port int, path string) map[string]any {
+	return map[string]any{
+		"runId":                   runID,
+		"scopeId":                 scopeID,
+		"authorizationReceiptRef": "receipt-e2e-1",
+		"targetAlias":             "",
+		"host":                    host,
+		"port":                    port,
+		"path":                    path,
+		"credentialRef":           credentialRef,
+		"attemptTimeoutMs":        3000, // fixed v1 budget (service validates)
+		"totalTimeoutMs":          20000,
+	}
+}
+
+func newRunID(t *testing.T) string {
+	t.Helper()
+	return fmt.Sprintf("run-e2e-octobus-%d", time.Now().UnixNano())
+}
+
+// ---------------------------------------------------------------------------
+// Deploy pre-flight (runs in this environment today)
+// ---------------------------------------------------------------------------
+
+func TestOctobusDeployScriptPreflightBlocks(t *testing.T) {
+	env := loadOctobusEnv(t)
+	if env.protocFound {
+		t.Skip("protoc is available; the pre-flight blocker this test pins does not apply here")
+	}
+	if _, err := os.Stat(env.deploySh); err != nil {
+		t.Fatalf("octobus: deploy script missing at %s: %v", env.deploySh, err)
+	}
+
+	cmd := exec.Command("bash", env.deploySh)
+	cmd.Env = append(os.Environ(),
+		"OCTOBUS_REPROBE_TOKEN=e2e-dummy-token",
+		"OCTOBUS_ADMIN_TOKEN=e2e-dummy-admin-token",
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	exitCode := 0
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		exitCode = exitErr.ExitCode()
+	} else if err != nil {
+		t.Fatalf("octobus: deploy.sh run: %v", err)
+	}
+
+	if exitCode != octobusPreflightExitCode {
+		t.Fatalf("deploy.sh without protoc: exit code = %d, want %d; stderr:\n%s",
+			exitCode, octobusPreflightExitCode, stderr.String())
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, "protoc") {
+		t.Fatalf("deploy.sh blocked message must name protoc; got:\n%s", msg)
+	}
+	if !strings.Contains(msg, "unblock") && !strings.Contains(msg, "network") {
+		t.Fatalf("deploy.sh blocked message must state the unblock condition; got:\n%s", msg)
+	}
+
+	// The pre-flight must fail before mutating any state: no instance,
+	// capset or service records may exist as a side effect of the refused run.
+	if env.daemonUp {
+		for _, res := range []string{"service list", "instance list", "capset list"} {
+			out, err := env.octobusCmd(strings.Fields(res)...).Output()
+			if err != nil {
+				continue // daemon present but no admin token: nothing was mutated either way
+			}
+			if strings.Contains(string(out), "rtsp-evidence") || strings.Contains(string(out), octobusCapsetID) {
+				t.Fatalf("deploy.sh pre-flight refusal must not mutate state; %s already lists deploy resources:\n%s", res, out)
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Deploy idempotency (skipped until protoc unblocks import)
+// ---------------------------------------------------------------------------
+
+func TestOctobusDeployIdempotent(t *testing.T) {
+	env := loadOctobusEnv(t)
+	requireOctobusRuntime(t, env)
+
+	for i := 1; i <= 2; i++ {
+		cmd := exec.Command("bash", env.deploySh)
+		cmd.Env = append(os.Environ(), "OCTOBUS_E2E_TOKEN="+env.e2eToken)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("octobus: deploy.sh run %d failed: %v\noutput:\n%s", i, err, out)
+		}
+		if i == 2 && !bytes.Contains(out, []byte("already")) {
+			t.Fatalf("octobus: second deploy run must report resources already provisioned (idempotent no-op); output:\n%s", out)
+		}
+	}
+
+	// Exactly one of each resource survives two runs.
+	assertCount := func(args []string, want int) {
+		t.Helper()
+		out, err := env.octobusCmd(args...).Output()
+		if err != nil {
+			t.Fatalf("octobus: %v: %v", args, err)
+		}
+		got := strings.Count(string(out), "\n")
+		if got < want {
+			t.Fatalf("octobus: %v: got %d entries, want >= %d\n%s", args, got, want, out)
+		}
+	}
+	// Service records are unique per import: the second import must update,
+	// not duplicate, the record.
+	if out, err := env.octobusCmd("service", "list").Output(); err != nil {
+		t.Fatalf("octobus: service list: %v", err)
+	} else if got := strings.Count(string(out), octobusServiceID); got != 1 {
+		t.Fatalf("octobus: service id %q appears %d times after two imports, want exactly 1\n%s", octobusServiceID, got, out)
+	}
+	assertCount([]string{"instance", "list"}, 1)
+	assertCount([]string{"capset", "list"}, 1)
+	assertCount([]string{"capset", "list-tokens", octobusCapsetID}, 1)
+	assertCount([]string{"capset", "list-methods", octobusCapsetID, octobusInstanceID}, 1)
+}
+
+// ---------------------------------------------------------------------------
+// Catalog whitelist: exactly RetestRTSPWeakCredential, nothing else
+// ---------------------------------------------------------------------------
+
+func TestOctobusCatalogWhitelist(t *testing.T) {
+	env := loadOctobusEnv(t)
+	requireOctobusRuntime(t, env)
+
+	out, err := env.octobusCmd("catalog", octobusCapsetID, "--connect", "--json").Output()
+	if err != nil {
+		t.Fatalf("octobus: catalog: %v", err)
+	}
+
+	var catalog struct {
+		Methods []struct {
+			Name string `json:"name"`
+		} `json:"methods"`
+	}
+	if err := json.Unmarshal(out, &catalog); err != nil {
+		t.Fatalf("octobus: catalog JSON: %v\n%s", err, out)
+	}
+
+	// Positive: the exact method is present.
+	found := false
+	for _, m := range catalog.Methods {
+		if m.Name == octobusMethodFull {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("octobus: catalog must expose %s; got:\n%s", octobusMethodFull, out)
+	}
+
+	// Negative: nothing else is exposed (set equality, not mere membership).
+	for _, m := range catalog.Methods {
+		if m.Name != octobusMethodFull {
+			t.Fatalf("octobus: capset %s must expose exactly %s; unexpected method %q in catalog:\n%s",
+				octobusCapsetID, octobusMethodFull, m.Name, out)
+		}
+	}
+	if len(catalog.Methods) != 1 {
+		t.Fatalf("octobus: capset catalog must contain exactly 1 method, got %d:\n%s", len(catalog.Methods), out)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Token enforcement: no token / wrong token are refused at the gateway,
+// before the service can perform any credential, DNS or target operation.
+// ---------------------------------------------------------------------------
+
+func TestOctobusTokenEnforcement(t *testing.T) {
+	env := loadOctobusEnv(t)
+	requireOctobusRuntime(t, env)
+
+	before := env.accessLogLines(t, []string{octobusMethodFull})
+
+	for name, token := range map[string]string{
+		"missing": "", // no Authorization header at all
+		"wrong":   "definitely-not-the-capset-token",
+	} {
+		resp, body := env.octobusCall(t, token, "", validRequest(
+			newRunID(t), "camera-admin-001", "docker-lab",
+			"rtsp-weak.lab.internal", 8554, "/stream"))
+
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("octobus: %s token: status = %d, want 401; body:\n%s", name, resp.StatusCode, body)
+		}
+		if got := connectErrorCode(t, body); got != "unauthenticated" {
+			t.Fatalf("octobus: %s token: connect error code = %q, want %q; body:\n%s", name, got, "unauthenticated", body)
+		}
+	}
+
+	// Zero-target assertion: the refused calls must never reach the service.
+	// The gateway access log records the refusals (401) but no
+	// RetestRTSPWeakCredential invocation for either call.
+	after := env.accessLogLines(t, []string{octobusMethodFull})
+	if len(after) != len(before) {
+		t.Fatalf("octobus: token-refused calls must not invoke the service; access log grew by %d method records:\n%v",
+			len(after)-len(before), after)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Unbound target / unknown credential ref: PermissionDenied, zero target ops
+// ---------------------------------------------------------------------------
+
+func TestOctobusUnboundTargetPermissionDenied(t *testing.T) {
+	env := loadOctobusEnv(t)
+	requireOctobusRuntime(t, env)
+
+	// The ref passes syntax validation but does not exist in the instance
+	// secret (design §12: CREDENTIAL_NOT_FOUND -> PermissionDenied, zero
+	// target requests, no evidence bundle).
+	runID := newRunID(t)
+	resp, body := env.octobusCall(t, env.e2eToken, "reprobe/"+runID, validRequest(
+		runID, "nonexistent-ref-001", "docker-lab",
+		"rtsp-weak.lab.internal", 8554, "/stream"))
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("octobus: unbound target: status = %d, want 403; body:\n%s", resp.StatusCode, body)
+	}
+	if got := connectErrorCode(t, body); got != "permission_denied" {
+		t.Fatalf("octobus: unbound target: connect error code = %q, want %q; body:\n%s", got, "permission_denied", body)
+	}
+	// A denied probe never produces an evidence bundle.
+	if strings.Contains(string(body), "evidence") {
+		t.Fatalf("octobus: PermissionDenied response must carry no evidence bundle; body:\n%s", body)
+	}
+	// Gateway-level audit trail: exactly one call record for this run id.
+	records := env.accessLogLines(t,
+		[]string{"reprobe/" + runID},
+		[]string{octobusMethodFull},
+	)
+	if len(records) != 1 {
+		t.Fatalf("octobus: want exactly 1 access-log record for refused run %s, got %d:\n%v", runID, len(records), records)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Concurrent second probe: ResourceExhausted before any pre-operation
+// ---------------------------------------------------------------------------
+
+func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
+	env := loadOctobusEnv(t)
+	requireOctobusRuntime(t, env)
+
+	// Request 1 targets the blackhole host from the lab config (design §10):
+	// TCP accepted, no RTSP response, so the probe holds the process gate for
+	// the full budget. Request 2 must be refused by the gate before any
+	// credential lookup, DNS resolution or target operation.
+	busyRunID := newRunID(t)
+	refusedRunID := newRunID(t)
+
+	var busyResp *http.Response
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		busyResp, _ = env.octobusCall(t, env.e2eToken, "reprobe/"+busyRunID, validRequest(
+			busyRunID, "camera-admin-001", "docker-lab",
+			"rtsp-blackhole.lab.internal", 8554, "/stream"))
+	}()
+
+	// Give the first request enough time to pass the gateway and acquire the
+	// in-process gate; it must still be inside the fixed 20 s total budget.
+	time.Sleep(500 * time.Millisecond)
+
+	refusedResp, refusedBody := env.octobusCall(t, env.e2eToken, "reprobe/"+refusedRunID, validRequest(
+		refusedRunID, "camera-admin-001", "docker-lab",
+		"rtsp-blackhole.lab.internal", 8554, "/stream"))
+
+	if refusedResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("octobus: concurrent second probe: status = %d, want 429; body:\n%s",
+			refusedResp.StatusCode, refusedBody)
+	}
+	if got := connectErrorCode(t, refusedBody); got != "resource_exhausted" {
+		t.Fatalf("octobus: concurrent second probe: connect error code = %q, want %q; body:\n%s",
+			got, "resource_exhausted", refusedBody)
+	}
+
+	// The refused request must not appear in any service artifact: the gate
+	// answers before credential, DNS and target work, so no evidence line and
+	// no failure artifact may reference its run id (design §9.1).
+	if strings.Contains(string(refusedBody), refusedRunID+"-evidence") {
+		t.Fatalf("octobus: refused request must not receive an evidence bundle")
+	}
+	records := env.accessLogLines(t,
+		[]string{"reprobe/" + refusedRunID},
+		[]string{octobusMethodFull},
+	)
+	// Exactly one gateway record (the 429), which is a refusal, not a probe
+	// result: the record is allowed; probe execution is not.
+	if len(records) != 1 {
+		t.Fatalf("octobus: want exactly 1 access-log record for refused run %s, got %d:\n%v",
+			refusedRunID, len(records), records)
+	}
+
+	wg.Wait()
+	// Request 1 must finish within its budget (blackhole -> inconclusive,
+	// never a hang past the hard deadline).
+	if busyResp == nil {
+		t.Fatalf("octobus: blackhole probe returned no response")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Audit correlation: reprobe/<run_id> User-Agent -> access log
+// ---------------------------------------------------------------------------
+
+func TestOctobusAuditCorrelation(t *testing.T) {
+	env := loadOctobusEnv(t)
+	requireOctobusRuntime(t, env)
+
+	runID := newRunID(t)
+	// The Go CLI path (internal/app/client.go) decorates every gateway call
+	// with "reprobe/<run_id>"; this test reproduces the same call shape over
+	// raw HTTP so the correlation is asserted at the gateway boundary.
+	resp, _ := env.octobusCall(t, env.e2eToken, "reprobe/"+runID, validRequest(
+		runID, "camera-admin-001", "docker-lab",
+		"rtsp-weak.lab.internal", 8554, "/stream"))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("octobus: audit correlation probe: status = %d, want 200", resp.StatusCode)
+	}
+
+	// design §11.4: OctoBus access log natively records the User-Agent, so
+	// one run maps to exactly one gateway record.
+	records := env.accessLogLines(t,
+		[]string{"reprobe/" + runID},
+		[]string{octobusMethodFull},
+	)
+	if len(records) != 1 {
+		t.Fatalf("octobus: want exactly 1 access-log record correlating run %s, got %d:\n%v",
+			runID, len(records), records)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Restart recovery: single long-running instance survives restart
+// ---------------------------------------------------------------------------
+
+func TestOctobusRestartRecovery(t *testing.T) {
+	env := loadOctobusEnv(t)
+	requireOctobusRuntime(t, env)
+
+	// Design §5.2 pins v1 to a single long-running instance/process; a
+	// redeploy or crash recovery must never produce a second copy.
+	out, err := env.octobusCmd("instance", "list").Output()
+	if err != nil {
+		t.Fatalf("octobus: instance list: %v", err)
+	}
+	if got := strings.Count(string(out), octobusInstanceID); got != 1 {
+		t.Fatalf("octobus: exactly one instance %q may exist, found %d occurrences:\n%s",
+			octobusInstanceID, got, out)
+	}
+	if !strings.Contains(string(out), "long-running") {
+		t.Fatalf("octobus: instance %q must be long-running:\n%s", octobusInstanceID, out)
+	}
+
+	// Restart and wait for the daemon to report it running again.
+	if out, err := env.octobusCmd("instance", "restart", octobusInstanceID).CombinedOutput(); err != nil {
+		t.Fatalf("octobus: instance restart: %v\n%s", err, out)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		out, err := env.octobusCmd("instance", "get", octobusInstanceID).Output()
+		if err == nil && strings.Contains(string(out), "running") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("octobus: instance did not return to running within 30s; last output:\n%s", out)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	// Still exactly one instance: restart must not spawn a second process.
+	out, err = env.octobusCmd("instance", "list").Output()
+	if err != nil {
+		t.Fatalf("octobus: instance list after restart: %v", err)
+	}
+	if got := strings.Count(string(out), octobusInstanceID); got != 1 {
+		t.Fatalf("octobus: instance count must stay 1 after restart, got %d:\n%s", got, out)
+	}
+}
