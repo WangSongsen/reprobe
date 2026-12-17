@@ -62,6 +62,17 @@ deploy/octobus/deploy.sh               # 可重复执行；第二次为幂等 no
 进程（instance 唯一性由 capset/instance 记录保证，测试断言见
 `tests/e2e/octobus_integration_test.go`）。
 
+## 并发拒绝验收
+
+在专用本地测试实例上，用同一操作系统用户执行下列命令，让服务和测试共享 `/tmp`。已有实例需重新加载本次 staging 的入口。
+
+```bash
+REPROBE_E2E_GATE=1 deploy/octobus/deploy.sh --restart-instance
+REPROBE_E2E_GATE=1 go test ./tests/e2e -run '^TestOctobusConcurrentProbeResourceExhausted$' -count=1 -v
+```
+
+服务进入第一条请求的 probe 后通过该 run 专属的 Unix socket 通知测试，直到第二条请求完成才继续。连接断开或等待超过 8 秒即中止该次请求。常规部署仅打包默认 probe 适配器。测试后用常规环境执行 `deploy/octobus/deploy.sh --restart-instance` 即可切回。
+
 ## 阻塞点（当前环境）
 
 **daemon import 硬依赖外部 `protoc` 可执行文件，本机缺失且无外网。**

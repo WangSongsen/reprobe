@@ -175,6 +175,12 @@ cp "$DEPLOY_DIR/service.json" "$STAGE_PKG/service.json"
 cp "$DEPLOY_DIR/config.schema.json" "$STAGE_PKG/config.schema.json"
 cp "$DEPLOY_DIR/secret.schema.json" "$STAGE_PKG/secret.schema.json"
 cp "$DEPLOY_DIR/bin/rtsp-evidence.js" "$STAGE_PKG/bin/rtsp-evidence.js"
+if [[ "${REPROBE_E2E_GATE:-0}" == 1 ]]; then
+  cp "$REPO_ROOT/tests/e2e/gate-probe.mjs" "$STAGE_PKG/bin/probe.js"
+  cp "$REPO_ROOT/tests/e2e/gate-barrier.mjs" "$STAGE_PKG/bin/gate-barrier.mjs"
+else
+  cp "$DEPLOY_DIR/bin/probe.js" "$STAGE_PKG/bin/probe.js"
+fi
 chmod +x "$STAGE_PKG/bin/rtsp-evidence.js"
 mkdir -p "$STAGE_PKG/proto/reprobe/v1"
 cp "$REPO_ROOT/proto/reprobe/v1/reprobe.proto" "$STAGE_PKG/proto/reprobe/v1/reprobe.proto"

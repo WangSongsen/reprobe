@@ -51,6 +51,7 @@ package e2e
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -60,7 +61,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -732,27 +732,46 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 	env := loadOctobusEnv(t)
 	requireOctobusRuntime(t, env)
 	requireLabTarget(t, "rtsp-blackhole.lab.internal")
+	if os.Getenv("REPROBE_E2E_GATE") != "1" {
+		t.Skip("requires a local OctoBus test deployment staged with REPROBE_E2E_GATE=1")
+	}
+	checkConcurrentProbe(t, env)
+}
 
-	// Request 1 targets the blackhole host from the lab config (design §10):
-	// TCP accepted, no RTSP response, so the probe holds the process gate for
-	// the full budget. Request 2 must be refused by the gate before any
-	// credential lookup, DNS resolution or target operation.
-	busyRunID := newRunID(t)
+func checkConcurrentProbe(t *testing.T, env *octobusEnv) {
+	t.Helper()
+
+	// Only the service-side test adapter knows this private rendezvous. It
+	// acknowledges admission inside the gate and awaits explicit release.
+	busyRunID := "run-e2e-gate-" + rand.Text()
+	dir := filepath.Join("/tmp", busyRunID)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(dir)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "held.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
 	refusedRunID := newRunID(t)
 
-	// The blackhole request runs in a child goroutine, so its failure must
-	// flow through a result channel: t.Fatalf from a child goroutine only
-	// aborts that goroutine, not the test. The gate-timeout invariant is
-	// asserted on the main goroutine after wg.Wait() below.
 	type busyResult struct {
 		resp *http.Response
 		err  error
 	}
 	busy := make(chan busyResult, 1)
-	var wg sync.WaitGroup
-	wg.Add(1)
+	defer func() {
+		res := <-busy
+		if res.err != nil {
+			t.Errorf("holder failed: %v", res.err)
+			return
+		}
+		if res.resp.StatusCode != http.StatusOK {
+			t.Errorf("holder status = %d, want 200", res.resp.StatusCode)
+		}
+	}()
 	go func() {
-		defer wg.Done()
 		// The busy request must reach the concurrency gate, not be rejected by
 		// credential-target binding: use the credential bound to the blackhole
 		// target in secret.example.json.
@@ -762,22 +781,23 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 		busy <- busyResult{resp: resp, err: err}
 	}()
 
-	// Wait until the gateway has accepted and access-logged the busy request
-	// instead of assuming a fixed delay: the User-Agent correlation record
-	// (reprobe/<busyRunID>) proves request 1 reached the gateway and is
-	// being served, so request 2 is guaranteed to hit the held gate. A fixed
-	// sleep is a timing assumption — too short and request 2 can slip in
-	// before the gate is acquired, too long and it needlessly waits. The
-	// deadline is well inside the fixed 20 s total budget.
-	busyVisibleDeadline := time.Now().Add(10 * time.Second)
-	for {
-		if len(env.accessLogLines(t, []string{"reprobe/" + busyRunID})) >= 1 {
-			break
-		}
-		if time.Now().After(busyVisibleDeadline) {
-			t.Fatalf("octobus: busy request %s never became visible in the access log within 10s", busyRunID)
-		}
-		time.Sleep(100 * time.Millisecond)
+	// A gateway record can precede admission. The fixture writes H only
+	// after admission, then holds the gate until R (or a bounded failure).
+	deadline := time.Now().Add(10 * time.Second)
+	if err := listener.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatalf("waiting for holder %s: %v", busyRunID, err)
+	}
+	defer holder.Close()
+	if err := holder.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var ack [1]byte
+	if _, err := io.ReadFull(holder, ack[:]); err != nil || ack[0] != 'H' {
+		t.Fatalf("holder failed to acknowledge gate acquisition: %q, %v", ack, err)
 	}
 
 	refusedResp, refusedBody := env.octobusCall(t, env.e2eToken, "reprobe/"+refusedRunID, validRequest(
@@ -791,6 +811,10 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 	if got := connectErrorCode(t, refusedBody); got != "resource_exhausted" {
 		t.Fatalf("octobus: concurrent second probe: connect error code = %q, want %q; body:\n%s",
 			got, "resource_exhausted", refusedBody)
+	}
+
+	if _, err := holder.Write([]byte("R")); err != nil {
+		t.Fatalf("release holder: %v", err)
 	}
 
 	// The refused request must not appear in any service artifact: the gate
@@ -813,17 +837,6 @@ func TestOctobusConcurrentProbeResourceExhausted(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatalf("octobus: want exactly 1 access-log record for refused run %s, got %d:\n%v",
 			refusedRunID, len(records), records)
-	}
-
-	wg.Wait()
-	res := <-busy
-	// Request 1 must finish within its budget (blackhole -> inconclusive,
-	// never a hang past the hard deadline).
-	if res.err != nil {
-		t.Fatalf("octobus: blackhole probe: %v", res.err)
-	}
-	if res.resp == nil {
-		t.Fatalf("octobus: blackhole probe returned no response")
 	}
 }
 

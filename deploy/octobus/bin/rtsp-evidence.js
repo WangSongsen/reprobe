@@ -39,7 +39,7 @@ import {
 
 import { loadServiceConfig } from '../octobus/rtsp-evidence/src/config.js';
 import { createProbeGate } from '../octobus/rtsp-evidence/src/concurrency.js';
-import { runProbe } from '../octobus/rtsp-evidence/src/probe.js';
+import { runProbe } from './probe.js';
 import {
   createRtspEvidenceService,
   ServiceError,
