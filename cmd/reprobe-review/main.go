@@ -53,9 +53,9 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("reprobe-review", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	fixtureDir := flags.String("fixture-dir", "", "trusted process fixture directory")
-	runID := flags.String("run-id", "", "review correlation ID")
-	evidenceID := flags.String("evidence-id", "", "approved evidence bundle ID")
+	fixtureDir := singleStringFlag(flags, "fixture-dir", "trusted process fixture directory")
+	runID := singleStringFlag(flags, "run-id", "review correlation ID")
+	evidenceID := singleStringFlag(flags, "evidence-id", "approved evidence bundle ID")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *fixtureDir == "" ||
 		!runIDPattern.MatchString(*runID) || *evidenceID != approvedEvidenceID {
 		fmt.Fprintln(stderr, "INVALID_REQUEST")
@@ -72,6 +72,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 3
 	}
 	return 0
+}
+
+func singleStringFlag(flags *flag.FlagSet, name, usage string) *string {
+	var value string
+	var seen bool
+	flags.Func(name, usage, func(input string) error {
+		if seen {
+			return errors.New("duplicate flag")
+		}
+		seen = true
+		value = input
+		return nil
+	})
+	return &value
 }
 
 func review(dir, runID string) (reviewResult, error) {

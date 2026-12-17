@@ -63,6 +63,23 @@ func TestRunRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
+// TestRunRejectsDuplicateFlags verifies that later values never override earlier input.
+func TestRunRejectsDuplicateFlags(t *testing.T) {
+	dir := copyFixtures(t)
+	base := reviewArgs(dir, "review-01", "bundle-01")
+	tests := map[string][]string{
+		"fixture directory": {"--fixture-dir", ""},
+		"review ID":         {"--run-id", "-invalid"},
+		"evidence ID":       {"--evidence-id=../bundle-01"},
+		"same value":        {"--evidence-id", "bundle-01"},
+	}
+	for name, prefix := range tests {
+		t.Run(name, func(t *testing.T) {
+			checkFailure(t, append(prefix, base...), 2, "INVALID_REQUEST\n")
+		})
+	}
+}
+
 // TestRunRejectsValidFixtureMutations verifies that schema validity never replaces pinning.
 func TestRunRejectsValidFixtureMutations(t *testing.T) {
 	tests := []struct {
