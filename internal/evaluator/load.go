@@ -182,6 +182,38 @@ func values(items ...string) map[string]bool {
 // idempotency key binds runs to it (design §11.3).
 func (r *RuleSet) KnowledgeVersion() string { return r.knowledgeVersion }
 
+// RuleMeta is the documented, interview-ready metadata attached to one rule
+// (DK-003: known false positives, false negatives and bypass notes).
+type RuleMeta struct {
+	ID                  string
+	Scope               []string
+	KnownFalsePositives []string
+	KnownFalseNegatives []string
+	BypassNotes         []string
+	UnusableFields      []string
+}
+
+// RuleMeta returns the metadata for a rule id, and whether the rule exists.
+func (r *RuleSet) RuleMeta(id string) (RuleMeta, bool) {
+	for _, item := range r.rules {
+		if item.id == id {
+			unusable := make([]string, 0, len(item.unusableFields))
+			for _, u := range item.unusableFields {
+				unusable = append(unusable, u.path)
+			}
+			return RuleMeta{
+				ID:                  item.id,
+				Scope:               slices.Clone(item.scope),
+				KnownFalsePositives: slices.Clone(item.knownFP),
+				KnownFalseNegatives: slices.Clone(item.knownFN),
+				BypassNotes:         slices.Clone(item.bypassNotes),
+				UnusableFields:      unusable,
+			}, true
+		}
+	}
+	return RuleMeta{}, false
+}
+
 // LoadRuleSet validates and compiles a versioned JSON knowledge pack.
 func LoadRuleSet(raw []byte) (*RuleSet, error) {
 	if len(raw) == 0 {

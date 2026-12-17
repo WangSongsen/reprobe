@@ -1,0 +1,20 @@
+{
+  "schema_version": "reprobe.task.v1",
+  "task_id": "task-example-001",
+  "created_at": "2026-12-15T08:00:00Z",
+  "target": {
+    "host": "rtsp-weak",
+    "port": 8554,
+    "path": "/stream",
+    "transport": "tcp"
+  },
+  "finding": {
+    "kind": "rtsp_weak_credential",
+    "source_finding_id": "legacy-finding-001",
+    "credential_ref": "camera-admin-001",
+    "observed_at": "2026-12-01T08:00:00Z"
+  },
+  "authorization": {
+    "scope_id": "docker-lab"
+  }
+}
