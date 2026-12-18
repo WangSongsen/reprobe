@@ -4,20 +4,20 @@ Each row identifies the evidence available from the [local verification profile]
 
 | ID | Status | Check | Evidence or remaining work |
 | --- | --- | --- | --- |
-| FR-001 | unverified | — | Correlate trigger, collection, decision, disposition and audit in one end-to-end run. |
+| FR-001 | local evidence | `agent-compose`, `octobus` | Live end-to-end: seeded task → tick → run_agent → child Agent Run → real RTSP probe (anonymous 401 / historical 200+SDP / negative 401) → verdict confirmed → advisory staged → zero-model finalize → completion.json + task archived done. Audit access-log row correlates the run id via User-Agent. |
 | FR-002 | local evidence | `agent-compose` | Live daemon deployed from the pinned v2612.4.0 build; `project ls` returns the reprobe project, its agent and scheduler. |
 | FR-003 | local evidence | `scheduler-fixture`, `agent-compose` | Synthetic fixture plus live evidence: a real daemon interval fired at 60 s (8 ms skew) and completed command-cell runs; a queued task produced a child Agent Run. |
 | FR-004 | local evidence | `agent-compose` | Live run: sandbox Agent (claude-cli) reached deepseek via the daemon LLM facade (8+ `anthropic/v1/messages` 200s). Agent reported the failed OctoBus probe honestly with no fabricated advice; daemon logs show no secret material. |
 | FR-005 | local evidence | `rules` | Deterministic outcomes replay without model input. Review the live advisory boundary separately. |
-| FR-006 | unverified | — | Inspect the running OctoBus service, instance and capset. |
-| FR-007 | unverified | — | Check the live catalog allowlist and authorization rejection. |
-| FR-008 | unverified | — | Correlate the OctoBus audit entry and confirm the Agent has no direct target route. |
+| FR-006 | local evidence | `octobus` | Containerized daemon (lab network) deployed from the pinned 0.11.0 build; service, instance and capset queryable over the host loopback mapping. |
+| FR-007 | local evidence | `octobus` | Live catalog whitelist exposes exactly one method; authorization rejection covered by e2e (token enforcement, unbound target). |
+| FR-008 | local evidence | `octobus` | e2e audit correlation: exactly one access-log record per run with the User-Agent reprobe/<run_id>; the agent sandbox has no route to the target network. |
 | FR-009 | local evidence | `reports`, `rules` | Reports reject orphan evidence references and the evaluator covers inconclusive fixtures. |
 | FR-010 | local evidence | `rules` | Golden outcomes change after removing executable rules. |
 | FR-011 | local evidence | `evidence` | The test store writes and binds fixture work products. A complete deployed run and redaction review are pending. |
 | FR-012 | local evidence | `reports` | JSON and Markdown outputs exercise report fields and advisory labeling. |
 | FR-013 | local evidence | `contract` | The local descriptor checks RPC and field shape. Cross-language generated output and a live integration run remain open. |
-| FR-014 | unverified | — | Observe RPC refusal, a sanitized local failure record and zero target requests in one run. |
+| FR-014 | local evidence | `octobus` | Live e2e: policy refusals return Connect errors with sanitized failure artifacts (reason code, no secrets, no raw target); zero-work denial paths pinned by service unit tests. |
 | FR-015 | local evidence | `domain`, `evidence` | Strict task parsing and store-generated identifiers cover the local boundary. Verify the CLI-to-audit chain separately. |
 | FR-016 | local evidence | `domain` | Task syntax and schema fixtures reject invalid input. CLI-level zero-network evidence remains open. |
 | FR-017 | unverified | — | Verify field allowlists on trigger and advisory requests, handle containment and Agent tool isolation. |
