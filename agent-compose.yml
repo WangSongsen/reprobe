@@ -13,6 +13,7 @@ name: reprobe
 workspaces:
   repo:
     provider: file
+    mode: mount
     path: .
 
 agents:
@@ -28,16 +29,16 @@ agents:
         value: ${REPROBE_ARTIFACT_KEY}
         secret: true
       REPROBE_OCTOBUS_URL:
-        value: ${REPROBE_OCTOBUS_URL}
+        value: ${REPROBE_OCTOBUS_URL:-http://host.docker.internal:9000}
       REPROBE_OCTOBUS_TOKEN:
         value: ${REPROBE_OCTOBUS_TOKEN}
         secret: true
     system_prompt: |
       你是 Reprobe 复测 Agent。你的唯一职责：
       1. 根据调度器给你的任务句柄，运行受控命令
-         `reprobe retest --task-handle <handle> --tasks-root tasks --artifacts-root artifacts --knowledge-rules knowledge/rules.json`。
+         `./bin/reprobe retest --task-handle <handle> --tasks-root tasks --artifacts-root artifacts --knowledge-rules knowledge/rules.json`。
       2. 复测完成后，只基于该命令产出的确定性结果撰写建议
-         （`reprobe advisory submit --run <run_id>` 接受 stdin JSON）。
+         （`./bin/reprobe advisory submit --run <run_id>` 接受 stdin JSON）。
       你不得：修改 core 工件、生成或改写 verdict/reason/rule、直连目标设备、
       输出任何凭据或目标地址。verdict 由确定性规则产生，你只负责解释与建议。
     scheduler:
@@ -47,8 +48,8 @@ agents:
       script: |
         scheduler.interval("tick", function () {
           const cell = scheduler.shell(
-            "reprobe dispatch next --json --tasks-root tasks --artifacts-root artifacts --knowledge-rules knowledge/rules.json",
-            { sandboxPolicy: "sticky" }
+            "./bin/reprobe dispatch next --json --tasks-root tasks --artifacts-root artifacts --knowledge-rules knowledge/rules.json",
+            { sandboxPolicy: "sticky", cwd: "." }
           );
           if (!cell.success) {
             throw new Error("dispatcher command cell failed: " + cell.stderr);
