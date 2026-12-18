@@ -179,6 +179,12 @@ func TestRunRetestHappyPath(t *testing.T) {
 	if client.calls != 1 || client.lastReq.CredentialRef != "ref-01" || client.lastReq.Host != "lab-fixture" {
 		t.Fatalf("RPC call = %d, req = %+v", client.calls, client.lastReq)
 	}
+	// The service rejects a probe without an authorization receipt
+	// (REQUEST_INVALID, live-verified). The upstream finding id is the
+	// authorization record for the retest.
+	if client.lastReq.AuthorizationReceiptRef != "finding-01" {
+		t.Fatalf("AuthorizationReceiptRef = %q, want finding-01 (upstream finding id)", client.lastReq.AuthorizationReceiptRef)
+	}
 	if client.lastReq.RunId == "" || client.lastReq.RunId == "run-placeholder" {
 		t.Fatalf("request carried no real run id: %+v", client.lastReq)
 	}

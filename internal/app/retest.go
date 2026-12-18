@@ -105,15 +105,16 @@ func RunRetest(ctx context.Context, env Env, client RetestClient, handle, alias 
 	}
 
 	req := &v1.RetestRTSPWeakCredentialRequest{
-		RunId:            run.ID(),
-		ScopeId:          task.Authorization.ScopeID,
-		TargetAlias:      alias,
-		Host:             task.Target.Host,
-		Port:             uint32(task.Target.Port),
-		Path:             task.Target.Path,
-		CredentialRef:    task.Finding.CredentialRef,
-		AttemptTimeoutMs: attemptTimeoutMs,
-		TotalTimeoutMs:   totalTimeoutMs,
+		RunId:                   run.ID(),
+		ScopeId:                 task.Authorization.ScopeID,
+		AuthorizationReceiptRef: task.Finding.SourceFindingID,
+		TargetAlias:             alias,
+		Host:                    task.Target.Host,
+		Port:                    uint32(task.Target.Port),
+		Path:                    task.Target.Path,
+		CredentialRef:           task.Finding.CredentialRef,
+		AttemptTimeoutMs:        attemptTimeoutMs,
+		TotalTimeoutMs:          totalTimeoutMs,
 	}
 	resp, err := client.Retest(ctx, req)
 	if err != nil {

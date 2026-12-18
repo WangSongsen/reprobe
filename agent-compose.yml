@@ -29,7 +29,7 @@ agents:
         value: ${REPROBE_ARTIFACT_KEY}
         secret: true
       REPROBE_OCTOBUS_URL:
-        value: ${REPROBE_OCTOBUS_URL:-http://host.docker.internal:9000}
+        value: ${REPROBE_OCTOBUS_URL}
       REPROBE_OCTOBUS_TOKEN:
         value: ${REPROBE_OCTOBUS_TOKEN}
         secret: true
@@ -67,6 +67,17 @@ agents:
               "任务句柄: " + decision.task_handle + scope + "。执行受控复测流程，完成后生成建议。",
               { sandboxPolicy: "sticky" }
             ).text;
+          }
+          if (decision.action === "finalize_without_model") {
+            // 确定性 finalize：advisory 已 staged，封存 run 不需要模型。
+            const fin = scheduler.shell(
+              "./bin/reprobe finalize --run " + decision.run_id + " --tasks-root tasks --artifacts-root artifacts --knowledge-rules knowledge/rules.json",
+              { sandboxPolicy: "sticky", cwd: "." }
+            );
+            if (!fin.success) {
+              throw new Error("finalize command cell failed: " + fin.stderr);
+            }
+            return "finalized: " + decision.run_id;
           }
           if (decision.action === "busy" || decision.action === "failed") {
             return "blocked: " + decision.action;
