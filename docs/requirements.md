@@ -5,9 +5,9 @@ Each row identifies the evidence available from the [local verification profile]
 | ID | Status | Check | Evidence or remaining work |
 | --- | --- | --- | --- |
 | FR-001 | unverified | — | Correlate trigger, collection, decision, disposition and audit in one end-to-end run. |
-| FR-002 | unverified | — | Query the running agent-compose daemon and its managed project and Agent. |
-| FR-003 | local evidence | `scheduler-fixture` | One synthetic timer tick and zero model or child runs on its empty path. A deployed tick and queued Agent run remain open. |
-| FR-004 | unverified | — | Match the deployed model configuration to a supported provider call and observe redaction. |
+| FR-002 | local evidence | `agent-compose` | Live daemon deployed from the pinned v2612.4.0 build; `project ls` returns the reprobe project, its agent and scheduler. |
+| FR-003 | local evidence | `scheduler-fixture`, `agent-compose` | Synthetic fixture plus live evidence: a real daemon interval fired at 60 s (8 ms skew) and completed command-cell runs; a queued task produced a child Agent Run. |
+| FR-004 | local evidence | `agent-compose` | Live run: sandbox Agent (claude-cli) reached deepseek via the daemon LLM facade (8+ `anthropic/v1/messages` 200s). Agent reported the failed OctoBus probe honestly with no fabricated advice; daemon logs show no secret material. |
 | FR-005 | local evidence | `rules` | Deterministic outcomes replay without model input. Review the live advisory boundary separately. |
 | FR-006 | unverified | — | Inspect the running OctoBus service, instance and capset. |
 | FR-007 | unverified | — | Check the live catalog allowlist and authorization rejection. |
@@ -39,7 +39,7 @@ Each row identifies the evidence available from the [local verification profile]
 | NFR-001 | local evidence | `git-secrets` | Pinned Gitleaks scans history reachable from HEAD and currently reports one test-fixture match. Manual review and other branches remain outside this check. |
 | NFR-002 | unverified | — | Review credential injection in the deployed runtime. |
 | NFR-003 | unverified | — | Exercise local container and daemon recovery. Cloud host recovery follows in the cloud phase. |
-| NFR-004 | unverified | — | Inspect local listen addresses and verify authentication. |
+| NFR-004 | local evidence | `agent-compose` | Daemon binds 127.0.0.1 only (0.0.0.0 rejected by review); unauthenticated RPCs return `unauthenticated` until `auth login` with the bearer token. Sandbox reaches it via host.docker.internal without widening the listen address. |
 | NFR-005 | unverified | — | Inspect local OctoBus port bindings and external reachability. |
 | NFR-006 | local evidence | `locks`, `rules` | Check dependency baselines and deterministic golden replay. Image audit and clean builds remain open. |
 | NFR-007 | local evidence | `evidence` | The artifact store covers fixture idempotence and recovery. Combined dispatch and target request counts remain open. |
