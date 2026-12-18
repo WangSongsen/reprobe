@@ -278,14 +278,27 @@ func connectErrorCode(t *testing.T, body []byte) string {
 	return ""
 }
 
-// requireLabTarget skips when the docker lab target is not resolvable from the
-// daemon host: the probe needs a real (or blackhole) target to occupy the
-// gate and to return a 200+evidence response.
+// requireLabTarget skips when the docker lab target is not resolvable where
+// the probe service resolves it. Two topologies are supported:
+//
+//   - host-side service: the lab names must resolve from the daemon host
+//     (e.g. /etc/hosts on a Linux host with a routable docker bridge);
+//   - containerized service (OctoBus daemon inside the lab network): the
+//     host resolver cannot see the names, so REPROBE_E2E_DNS_PROBE names a
+//     shell command that resolves {host} inside the daemon container, e.g.
+//     `docker exec reprobe-octobus getent hosts {host}`.
 func requireLabTarget(t *testing.T, host string) {
 	t.Helper()
-	if _, err := net.LookupHost(host); err != nil {
-		t.Skipf("docker lab target %q not resolvable from the daemon host; start deploy/lab (see deploy/lab/README.md) and ensure DNS", host)
+	if _, err := net.LookupHost(host); err == nil {
+		return
 	}
+	if probe := strings.TrimSpace(os.Getenv("REPROBE_E2E_DNS_PROBE")); probe != "" {
+		cmd := exec.Command("sh", "-c", strings.ReplaceAll(probe, "{host}", host))
+		if out, err := cmd.CombinedOutput(); err == nil && strings.TrimSpace(string(out)) != "" {
+			return
+		}
+	}
+	t.Skipf("docker lab target %q not resolvable where the probe service resolves it; start deploy/lab (see deploy/lab/README.md) and ensure DNS (host-side or via REPROBE_E2E_DNS_PROBE for the containerized daemon)", host)
 }
 
 // serviceInvocationCount counts access-log records that reached the service:
@@ -881,14 +894,22 @@ func TestOctobusRestartRecovery(t *testing.T) {
 	requireOctobusRuntime(t, env)
 
 	// Design §5.2 pins v1 to a single long-running instance/process; a
-	// redeploy or crash recovery must never produce a second copy.
+	// redeploy or crash recovery must never produce a second copy. Count
+	// JSON entries, not substring occurrences: capset bindings and service
+	// references repeat the instance id inside a single record.
 	out, err := env.octobusCmd("instance", "list").Output()
 	if err != nil {
 		t.Fatalf("octobus: instance list: %v", err)
 	}
-	if got := strings.Count(string(out), octobusInstanceID); got != 1 {
-		t.Fatalf("octobus: exactly one instance %q may exist, found %d occurrences:\n%s",
-			octobusInstanceID, got, out)
+	var instances struct {
+		Instances []json.RawMessage `json:"instances"`
+	}
+	if err := json.Unmarshal(out, &instances); err != nil {
+		t.Fatalf("octobus: instance list is not JSON: %v\n%s", err, out)
+	}
+	if len(instances.Instances) != 1 {
+		t.Fatalf("octobus: exactly one instance %q may exist, found %d entries:\n%s",
+			octobusInstanceID, len(instances.Instances), out)
 	}
 	if !strings.Contains(string(out), "long-running") {
 		t.Fatalf("octobus: instance %q must be long-running:\n%s", octobusInstanceID, out)
@@ -915,7 +936,13 @@ func TestOctobusRestartRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("octobus: instance list after restart: %v", err)
 	}
-	if got := strings.Count(string(out), octobusInstanceID); got != 1 {
-		t.Fatalf("octobus: instance count must stay 1 after restart, got %d:\n%s", got, out)
+	var after struct {
+		Instances []json.RawMessage `json:"instances"`
+	}
+	if err := json.Unmarshal(out, &after); err != nil {
+		t.Fatalf("octobus: instance list after restart is not JSON: %v\n%s", err, out)
+	}
+	if len(after.Instances) != 1 {
+		t.Fatalf("octobus: instance count must stay 1 after restart, got %d:\n%s", len(after.Instances), out)
 	}
 }

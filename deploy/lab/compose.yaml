@@ -52,7 +52,9 @@ services:
       - no-new-privileges:true
     user: "65534:65534"
     networks:
-      - lab
+      lab:
+        aliases:
+          - rtsp-weak.lab.internal
     restart: unless-stopped
 
   # Remediated target: anonymous and the historical credential both
@@ -74,7 +76,9 @@ services:
       - no-new-privileges:true
     user: "65534:65534"
     networks:
-      - lab
+      lab:
+        aliases:
+          - rtsp-fixed.lab.internal
     restart: unless-stopped
 
   # Shared MediaMTX backend: anonymous, alwaysAvailable /stream. The
@@ -115,7 +119,9 @@ services:
       - no-new-privileges:true
     user: "65534:65534"
     networks:
-      - lab
+      lab:
+        aliases:
+          - rtsp-noauth.lab.internal
     restart: unless-stopped
 
   # Blackhole: accepts TCP connections on 8554 and never sends a
@@ -141,6 +147,7 @@ services:
       lab:
         aliases:
           - blackhole
+          - rtsp-blackhole.lab.internal
     restart: unless-stopped
 
 # Internal-only bridge: no published ports, no host access, no egress.
