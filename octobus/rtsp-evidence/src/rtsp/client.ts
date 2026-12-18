@@ -173,7 +173,7 @@ export async function performDescribe(
           kind: 'unsupported_auth',
           scheme: decision.schemes[0] ?? 'unknown',
           statusCode: first.statusLine.statusCode,
-          latencyMs: Math.max(0, now() - startedAt),
+          latencyMs: Math.round(Math.max(0, now() - startedAt)),
           requestsSent,
         };
       }
@@ -182,7 +182,7 @@ export async function performDescribe(
           kind: 'error',
           errorClass: 'challenge_mismatch',
           message: decision.message,
-          latencyMs: Math.max(0, now() - startedAt),
+          latencyMs: Math.round(Math.max(0, now() - startedAt)),
         };
       }
       // 'none': a 401 without any challenge. Return the raw response and let
@@ -211,7 +211,7 @@ function toResponseOutcome(
     statusCode: response.statusLine.statusCode,
     headers: response.headers,
     body: response.body,
-    latencyMs: Math.max(0, now() - startedAt),
+    latencyMs: Math.round(Math.max(0, now() - startedAt)),
     requestsSent,
     ...(challengeRealm === undefined ? {} : { challengeRealm }),
   };
@@ -353,7 +353,7 @@ function classifyError(
   now: () => number,
   startedAt: number,
 ): DescribeOutcome {
-  const latencyMs = Math.max(0, now() - startedAt);
+  const latencyMs = Math.round(Math.max(0, now() - startedAt));
   if (error instanceof RtspParseError) {
     return { kind: 'error', errorClass: 'malformed_rtsp', message: 'malformed RTSP response', latencyMs };
   }

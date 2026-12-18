@@ -253,6 +253,18 @@ describe('runProbe: causal three-attempt sequence', () => {
     expect(bundle.attempts).toHaveLength(3);
     const [anonymous, historical, negative] = bundle.attempts.map((a) => attemptShape(a as Attempt));
 
+    // The wire contract is proto3: Attempt.latency_ms is uint32. A
+    // fractional performance.now() delta makes daemon-side toBinary throw
+    // ("invalid uint32"), which surfaces as a 500 "Error serializing
+    // response" after a perfectly good probe (live-verified). Every
+    // emitted latency must therefore be an integer.
+    for (const attempt of bundle.attempts) {
+      if (attempt.latencyMs !== undefined) {
+        expect(Number.isInteger(attempt.latencyMs)).toBe(true);
+      }
+    }
+    expect(Number.isInteger(result.elapsedMs)).toBe(true);
+
     expect(anonymous).toEqual({
       kind: AttemptKind.ANONYMOUS,
       outcome: AttemptOutcome.REJECTED,

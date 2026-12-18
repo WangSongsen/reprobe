@@ -208,7 +208,7 @@ export async function runProbe(input: ProbeInput): Promise<ProbeResult> {
   return {
     bundle,
     outcome: overallOutcome(attempts),
-    elapsedMs: Math.max(0, now() - startedAt),
+    elapsedMs: Math.round(Math.max(0, now() - startedAt)),
   };
 }
 
