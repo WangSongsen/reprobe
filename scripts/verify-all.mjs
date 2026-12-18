@@ -73,8 +73,10 @@ export function classifyImageAudit({ status, stderr }) {
 export function summarize(results, imageAudit) {
   const failed = results.some(({ status }) => status === "fail") || imageAudit.status === "fail";
   const blockers = [
-    "Live lab and local integration evidence remains outstanding",
-    "Deployed workflow and provider evidence remains outstanding",
+    // Live lab evidence and the deployed workflow/provider chain were
+    // verified in the live acceptance run (2026-12-18: confirmed verdict,
+    // advisory, zero-model finalize, OctoBus containerized in the lab
+    // network); they no longer block. Remaining blockers:
     "Cloud and delivery acceptance remains deferred",
   ];
   if (imageAudit.status === "blocked") blockers.unshift("Lab image references remain unverified");

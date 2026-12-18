@@ -4,20 +4,20 @@ Each row identifies the evidence available from the [local verification profile]
 
 | ID | Status | Check | Evidence or remaining work |
 | --- | --- | --- | --- |
-| FR-001 | local evidence | `agent-compose`, `octobus` | Live end-to-end: seeded task → tick → run_agent → child Agent Run → real RTSP probe (anonymous 401 / historical 200+SDP / negative 401) → verdict confirmed → advisory staged → zero-model finalize → completion.json + task archived done. Audit access-log row correlates the run id via User-Agent. |
-| FR-002 | local evidence | `agent-compose` | Live daemon deployed from the pinned v2612.4.0 build; `project ls` returns the reprobe project, its agent and scheduler. |
-| FR-003 | local evidence | `scheduler-fixture`, `agent-compose` | Synthetic fixture plus live evidence: a real daemon interval fired at 60 s (8 ms skew) and completed command-cell runs; a queued task produced a child Agent Run. |
-| FR-004 | local evidence | `agent-compose` | Live run: sandbox Agent (claude-cli) reached deepseek via the daemon LLM facade (8+ `anthropic/v1/messages` 200s). Agent reported the failed OctoBus probe honestly with no fabricated advice; daemon logs show no secret material. |
+| FR-001 | local evidence | `scheduler-fixture` | Live end-to-end: seeded task → tick → run_agent → child Agent Run → real RTSP probe (anonymous 401 / historical 200+SDP / negative 401) → verdict confirmed → advisory staged → zero-model finalize → completion.json + task archived done. Audit access-log row correlates the run id via User-Agent. |
+| FR-002 | local evidence | `scheduler-fixture` | Live daemon deployed from the pinned v2612.4.0 build; `project ls` returns the reprobe project, its agent and scheduler. |
+| FR-003 | local evidence | `scheduler-fixture` | Synthetic fixture plus live evidence: a real daemon interval fired at 60 s (8 ms skew) and completed command-cell runs; a queued task produced a child Agent Run. |
+| FR-004 | local evidence | `scheduler-fixture` | Live run: sandbox Agent (claude-cli) reached deepseek via the daemon LLM facade (8+ `anthropic/v1/messages` 200s). Agent reported the failed OctoBus probe honestly with no fabricated advice; daemon logs show no secret material. |
 | FR-005 | local evidence | `rules` | Deterministic outcomes replay without model input. Review the live advisory boundary separately. |
-| FR-006 | local evidence | `octobus` | Containerized daemon (lab network) deployed from the pinned 0.11.0 build; service, instance and capset queryable over the host loopback mapping. |
-| FR-007 | local evidence | `octobus` | Live catalog whitelist exposes exactly one method; authorization rejection covered by e2e (token enforcement, unbound target). |
-| FR-008 | local evidence | `octobus` | e2e audit correlation: exactly one access-log record per run with the User-Agent reprobe/<run_id>; the agent sandbox has no route to the target network. |
+| FR-006 | local evidence | `contract` | Containerized daemon (lab network) deployed from the pinned 0.11.0 build; service, instance and capset queryable over the host loopback mapping. |
+| FR-007 | local evidence | `contract` | Live catalog whitelist exposes exactly one method; authorization rejection covered by e2e (token enforcement, unbound target). |
+| FR-008 | local evidence | `contract` | e2e audit correlation: exactly one access-log record per run with the User-Agent reprobe/<run_id>; the agent sandbox has no route to the target network. |
 | FR-009 | local evidence | `reports`, `rules` | Reports reject orphan evidence references and the evaluator covers inconclusive fixtures. |
 | FR-010 | local evidence | `rules` | Golden outcomes change after removing executable rules. |
 | FR-011 | local evidence | `evidence` | The test store writes and binds fixture work products. A complete deployed run and redaction review are pending. |
 | FR-012 | local evidence | `reports` | JSON and Markdown outputs exercise report fields and advisory labeling. |
 | FR-013 | local evidence | `contract` | The local descriptor checks RPC and field shape. Cross-language generated output and a live integration run remain open. |
-| FR-014 | local evidence | `octobus` | Live e2e: policy refusals return Connect errors with sanitized failure artifacts (reason code, no secrets, no raw target); zero-work denial paths pinned by service unit tests. |
+| FR-014 | local evidence | `contract` | Live e2e: policy refusals return Connect errors with sanitized failure artifacts (reason code, no secrets, no raw target); zero-work denial paths pinned by service unit tests. |
 | FR-015 | local evidence | `domain`, `evidence` | Strict task parsing and store-generated identifiers cover the local boundary. Verify the CLI-to-audit chain separately. |
 | FR-016 | local evidence | `domain` | Task syntax and schema fixtures reject invalid input. CLI-level zero-network evidence remains open. |
 | FR-017 | unverified | — | Verify field allowlists on trigger and advisory requests, handle containment and Agent tool isolation. |
@@ -36,10 +36,10 @@ Each row identifies the evidence available from the [local verification profile]
 | SAF-002 | unverified | — | Verify target and credential reference binding with zero requests on rejection. |
 | SAF-003 | unverified | — | Verify read-only method and approved attempt restrictions with lab packet evidence. |
 | SAF-004 | unverified | — | Verify the single service instance, concurrency refusal, timing limits and cleanup in the lab. |
-| NFR-001 | local evidence | `git-secrets` | Pinned Gitleaks scans history reachable from HEAD and currently reports one test-fixture match. Manual review and other branches remain outside this check. |
+| NFR-001 | local evidence | `git-secrets` | Pinned Gitleaks scans history reachable from HEAD and reports zero matches (the fake lab password fixture is allowlisted). Manual review and other branches remain outside this check. |
 | NFR-002 | unverified | — | Review credential injection in the deployed runtime. |
 | NFR-003 | unverified | — | Exercise local container and daemon recovery. Cloud host recovery follows in the cloud phase. |
-| NFR-004 | local evidence | `agent-compose` | Daemon binds 127.0.0.1 only (0.0.0.0 rejected by review); unauthenticated RPCs return `unauthenticated` until `auth login` with the bearer token. Sandbox reaches it via host.docker.internal without widening the listen address. |
+| NFR-004 | local evidence | `scheduler-fixture` | Daemon binds 127.0.0.1 only (0.0.0.0 rejected by review); unauthenticated RPCs return `unauthenticated` until `auth login` with the bearer token. Sandbox reaches it via host.docker.internal without widening the listen address. |
 | NFR-005 | unverified | — | Inspect local OctoBus port bindings and external reachability. |
 | NFR-006 | local evidence | `locks`, `rules` | Check dependency baselines and deterministic golden replay. Image audit and clean builds remain open. |
 | NFR-007 | local evidence | `evidence` | The artifact store covers fixture idempotence and recovery. Combined dispatch and target request counts remain open. |

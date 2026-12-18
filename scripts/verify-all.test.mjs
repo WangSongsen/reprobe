@@ -72,12 +72,14 @@ test("public trace lists the approved requirements exactly once", async () => {
   const { validateTrace } = await import("./verify-all.mjs");
   const trace = readFileSync(new URL("../docs/requirements.md", import.meta.url), "utf8");
   assert.equal(validateTrace(trace).size, 64);
-  const row = trace.match(/^\| FR-001 \|.*$/m)[0];
-  assert.throws(() => validateTrace(trace + "\n" + row), /duplicate.*FR-001/);
-  assert.throws(() => validateTrace(trace + "\n " + row), /duplicate.*FR-001/);
-  assert.throws(() => validateTrace(trace.replace(row, "")), /missing.*FR-001/);
-  assert.throws(() => validateTrace(trace.replace(row, row.replace("FR-001", "FR-900"))), /unknown.*FR-900/);
-  assert.throws(() => validateTrace(trace.replace(row, row.replace("unverified", "verified"))), /status.*FR-001/);
+  // FR-017 stays unverified, so it doubles as the state-mutation fixture
+  // (FR-001 moved to local evidence after the live end-to-end run).
+  const row = trace.match(/^\| FR-017 \|.*$/m)[0];
+  assert.throws(() => validateTrace(trace + "\n" + row), /duplicate.*FR-017/);
+  assert.throws(() => validateTrace(trace + "\n " + row), /duplicate.*FR-017/);
+  assert.throws(() => validateTrace(trace.replace(row, "")), /missing.*FR-017/);
+  assert.throws(() => validateTrace(trace.replace(row, row.replace("FR-017", "FR-900"))), /unknown.*FR-900/);
+  assert.throws(() => validateTrace(trace.replace(row, row.replace("unverified", "verified"))), /status.*FR-017/);
 });
 
 test("negative requirements retain evidence or an explicit gap and cloud remains deferred", async () => {

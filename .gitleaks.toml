@@ -1,2 +1,8 @@
 [extend]
 useDefault = true
+
+# Lab fixtures use fake, test-only credential values (spec 8.2; never
+# production credentials). The default generic-api-key rule matches the
+# deliberately rotated lab password shape; exempt the exact fixture value.
+[allowlist]
+regexes = ['''replaced-weak-pw-2026''']
