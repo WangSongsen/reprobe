@@ -1,3 +1,19 @@
+// reprobe.v1 —— Reprobe 复测链路的数据契约单一事实源。
+//
+// 本文件定义三个边界之间的全部交互数据：
+//   1. reprobe CLI（retest 命令）→ OctoBus 网关（Connect RPC）；
+//   2. 网关 → rtsp-evidence 服务（目标探测与证据采集）；
+//   3. 服务返回的证据包 → CLI 规则引擎做确定性判定。
+//
+// 安全边界（FR-017 / 设计 §5.2）：
+//   - 凭据永不进入本契约：请求只携带 credential_ref（引用），实际
+//     密码只存在于 OctoBus 实例的 secret 注入中；
+//   - 目标以明文四元组出现在请求里（服务需要拨号），但证据包
+//     （EvidenceBundle）只携带 HMAC 指纹与脱敏 outcome，绝不回声
+//     明文目标或任何凭据；
+//   - 时间与次数预算为 v1 固定值（3000ms 单次 / 20000ms 总预算 /
+//     3 组凭据 / 6 次往返），服务侧校验并拒绝任何偏差。
+
 syntax = "proto3";
 
 package reprobe.v1;
@@ -6,102 +22,167 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/WangSongsen/reprobe/gen/go/reprobe/v1;reprobev1";
 
+// RTSPEvidenceService 是 OctoBus 能力集（capset）中唯一暴露的复测服务。
+//
+// 所有策略拒绝（token、白名单、凭据绑定、allowlist、DNS pin）都在
+// evidence bundle 产生之前以 PermissionDenied 返回；服务保证拒绝路径
+// 零目标网络操作（设计 §9.1）。
 service RTSPEvidenceService {
-  // Policy rejections return PermissionDenied before an evidence bundle exists.
+  // 对单个 RTSP 目标执行弱口令复测：匿名 → 历史凭据 → 负向对照
+  // 三组因果尝试，返回脱敏证据包供确定性规则判定。
   rpc RetestRTSPWeakCredential(RetestRTSPWeakCredentialRequest) returns (RetestRTSPWeakCredentialResponse);
 }
 
+// RetestRTSPWeakCredentialRequest —— 一次复测探测请求。
 message RetestRTSPWeakCredentialRequest {
+  // run_id：本次复测 run 的标识。CLI 生成并负责验证响应回显一致；
+  // 网关访问日志以 User-Agent "reprobe/<run_id>" 关联审计（FR-008）。
   string run_id = 1;
+  // scope_id：授权域标识（任务的 authorization.scope_id）。
+  // 凭据与目标必须绑定到同一 scope，跨域引用将被拒绝。
   string scope_id = 2;
+  // authorization_receipt_ref：授权收据引用 —— 上游发现记录的 ID
+  // （任务的 finding.source_finding_id），证明本次复测有据可依。
+  // 服务侧必填校验（缺省即 REQUEST_INVALID）。
   string authorization_receipt_ref = 3;
+  // target_alias：目标别名，仅用于报告展示；可为空字符串。
   string target_alias = 4;
+  // host：探测目标的裸主机名或公网 IP 字面量（不允许 URL scheme、
+  // userinfo、通配符、loopback）。服务解析一次并 pin（防重绑定攻击）。
   string host = 5;
+  // port：目标端口。
   uint32 port = 6;
+  // path：RTSP 路径（如 /stream），以 / 开头。
   string path = 7;
+  // credential_ref：凭据引用（标识符），不是密码。服务据此在 secret
+  // 中查得实际凭据，并校验其与目标、scope 的绑定关系。
   string credential_ref = 8;
-  // v1 validates the 3000 ms attempt deadline and the 20000 ms total budget.
-  // The service policy owns transport, attempt kinds and round-trip limits.
+  // attempt_timeout_ms：单次尝试的拨号/往返超时。v1 固定 3000ms，
+  // 服务校验并拒绝其他值（防预算漂移）。
   uint32 attempt_timeout_ms = 9;
+  // total_timeout_ms：整个探测的总预算。v1 固定 20000ms。
   uint32 total_timeout_ms = 10;
 }
 
+// RetestRTSPWeakCredentialResponse —— 探测结果。
 message RetestRTSPWeakCredentialResponse {
+  // evidence：脱敏证据包。仅探测完成（complete/inconclusive）时非空；
+  // 策略拒绝走 Connect 错误信封，不携带本字段。
   EvidenceBundle evidence = 1;
+  // audit_event_id：本次调用的审计事件 ID，与网关 access.log 记录关联。
   string audit_event_id = 2;
 }
 
+// EvidenceBundle —— 证据包（reprobe.evidence.v1）。
+//
+// 脱敏不变量（设计 §5.2）：证据链上只出现 outcome 枚举、HMAC 指纹、
+// 状态码、时延与错误类别；不出现任何凭据值、Authorization 头或
+// 明文目标地址。
 message EvidenceBundle {
+  // schema_version：证据 schema 版本（"reprobe.evidence.v1"）。
   string schema_version = 1;
+  // evidence_id：证据包唯一 ID（服务生成）。
   string evidence_id = 2;
-  // The caller verifies that this matches the request run_id.
+  // run_id：回显请求的 run_id。调用方必须校验与请求一致，防止
+  // 证据串包。
   string run_id = 3;
+  // fingerprint_key_id：HMAC 指纹密钥的版本标识（非机密，用于密钥
+  // 轮换与校验方选择）。
   string fingerprint_key_id = 4;
+  // target_fingerprint：目标的 HMAC-SHA-256 指纹
+  // （形如 hmac-sha256:<key_id>:<hex>），供证据链引用目标而不泄漏明文。
   string target_fingerprint = 5;
+  // probe：探测规格快照（协议、方法、预算），随证据一起封存。
   ProbeSpec probe = 6;
+  // attempts：三组因果尝试序列（匿名 → 历史凭据 → 负向对照）。
+  // 序列终止规则：匿名尝试非 rejected 即终止；历史凭据只有 rejected
+  // 与 accepted 允许继续；负向对照恒为最后一个。
   repeated Attempt attempts = 7;
+  // collector_version：采集器（rtsp-evidence 服务）版本。
   string collector_version = 8;
+  // collected_at：采集时间戳（服务侧时钟）。
   google.protobuf.Timestamp collected_at = 9;
 }
 
+// ProbeSpec —— 探测规格快照（v1 固定预算）。
 message ProbeSpec {
+  // protocol：探测协议（"rtsp"）。
   string protocol = 1;
+  // method：RTSP 方法（"DESCRIBE"）。
   string method = 2;
+  // timeout_ms：单次往返超时（3000ms）。
   uint32 timeout_ms = 3;
+  // credential_groups：凭据组数（3：匿名 / 历史凭据 / 负向对照）。
   uint32 credential_groups = 4;
+  // max_network_round_trips：最大网络往返次数（6）。
   uint32 max_network_round_trips = 5;
 }
 
+// Attempt —— 单组凭据的一次尝试记录。
 message Attempt {
+  // id：尝试唯一 ID。
   string id = 1;
+  // kind：尝试类别（匿名 / 历史凭据 / 负向对照）。
   AttemptKind kind = 2;
+  // outcome：尝试结果。
   AttemptOutcome outcome = 3;
+  // rtsp_status：RTSP 状态码（仅当收到响应时存在，如 401/200）。
   optional uint32 rtsp_status = 4;
+  // auth_scheme：目标要求的认证方案（仅当目标发出挑战时存在）。
   optional AuthScheme auth_scheme = 5;
+  // realm_fingerprint：认证 realm 的 HMAC 指纹。三组尝试的 realm
+  // 指纹一致性是判定依据之一（同一目标同一认证域）。
   optional string realm_fingerprint = 6;
-  // Present only for a response whose SDP can be evaluated. False marks invalid or missing SDP on a 200.
+  // sdp_valid：仅当响应携带可评估的 SDP 时存在；200 但 SDP 缺失或
+  // 无效时为 false（登录成功但流不可解析不算确认）。
   optional bool sdp_valid = 7;
-  // Absent for ACCEPTED and REJECTED.
+  // error_class：错误类别。ACCEPTED 与 REJECTED 时缺席。
   optional ErrorClass error_class = 8;
-  // Elapsed from before dialing through response parsing or failure. Absent if dialing never started.
+  // latency_ms：从拨号前到响应解析/失败的耗时，整数毫秒
+  // （uint32 线格式，浮点值会导致序列化失败 —— live 实证）。
+  // 拨号从未开始时缺席（如总预算耗尽跳过的组）。
   optional uint32 latency_ms = 9;
 }
 
+// AttemptKind —— 尝试类别。
 enum AttemptKind {
-  ATTEMPT_KIND_UNSPECIFIED = 0;
-  ATTEMPT_KIND_ANONYMOUS = 1;
-  ATTEMPT_KIND_HISTORICAL_CREDENTIAL = 2;
-  ATTEMPT_KIND_NEGATIVE_CONTROL = 3;
+  ATTEMPT_KIND_UNSPECIFIED = 0; // 未指定（非法业务值）
+  ATTEMPT_KIND_ANONYMOUS = 1;   // 匿名请求：不带凭据，预期 401 + 挑战
+  ATTEMPT_KIND_HISTORICAL_CREDENTIAL = 2; // 历史弱口令：扫描器报告的口令
+  ATTEMPT_KIND_NEGATIVE_CONTROL = 3;      // 负向对照：错误口令，预期 401
 }
 
+// AttemptOutcome —— 尝试结果。
 enum AttemptOutcome {
-  ATTEMPT_OUTCOME_UNSPECIFIED = 0;
-  ATTEMPT_OUTCOME_ACCEPTED = 1;
-  ATTEMPT_OUTCOME_REJECTED = 2;
-  ATTEMPT_OUTCOME_TIMEOUT = 3;
-  ATTEMPT_OUTCOME_CONNECTION_ERROR = 4;
-  ATTEMPT_OUTCOME_PROTOCOL_ERROR = 5;
-  ATTEMPT_OUTCOME_UNSUPPORTED_AUTH = 6;
+  ATTEMPT_OUTCOME_UNSPECIFIED = 0; // 未指定（非法业务值）
+  ATTEMPT_OUTCOME_ACCEPTED = 1;    // 认证通过（如 200 + 有效 SDP）
+  ATTEMPT_OUTCOME_REJECTED = 2;    // 认证被拒（如 401）
+  ATTEMPT_OUTCOME_TIMEOUT = 3;     // 单次往返超时
+  ATTEMPT_OUTCOME_CONNECTION_ERROR = 4; // 连接错误（拒接/重置/DNS/IO）
+  ATTEMPT_OUTCOME_PROTOCOL_ERROR = 5;   // RTSP 响应畸形或挑战不匹配
+  ATTEMPT_OUTCOME_UNSUPPORTED_AUTH = 6; // 目标只提供不支持的认证方案
 }
 
+// AuthScheme —— 目标要求的认证方案。
 enum AuthScheme {
-  AUTH_SCHEME_UNSPECIFIED = 0;
-  AUTH_SCHEME_DIGEST = 1;
-  AUTH_SCHEME_BASIC = 2;
-  AUTH_SCHEME_OTHER = 3;
+  AUTH_SCHEME_UNSPECIFIED = 0; // 未指定
+  AUTH_SCHEME_DIGEST = 1;      // HTTP Digest（RFC 7616）
+  AUTH_SCHEME_BASIC = 2;       // HTTP Basic（v1 探测客户端不支持，不发送凭据）
+  AUTH_SCHEME_OTHER = 3;       // 其他/未知方案
 }
 
+// ErrorClass —— 错误类别（脱敏错误分类，不携带原始错误文本）。
 enum ErrorClass {
-  ERROR_CLASS_UNSPECIFIED = 0;
-  ERROR_CLASS_DEADLINE_EXCEEDED = 1;
-  ERROR_CLASS_TOTAL_BUDGET_EXHAUSTED = 2;
-  ERROR_CLASS_DNS_FAILURE = 3;
-  ERROR_CLASS_CONNECTION_REFUSED = 4;
-  ERROR_CLASS_CONNECTION_RESET = 5;
-  ERROR_CLASS_IO_ERROR = 6;
-  ERROR_CLASS_MALFORMED_RTSP = 7;
-  ERROR_CLASS_INVALID_SDP = 8;
-  ERROR_CLASS_UNEXPECTED_STATUS = 9;
-  ERROR_CLASS_CHALLENGE_MISMATCH = 10;
-  ERROR_CLASS_UNSUPPORTED_AUTH_SCHEME = 11;
+  ERROR_CLASS_UNSPECIFIED = 0;             // 未指定
+  ERROR_CLASS_DEADLINE_EXCEEDED = 1;       // 单次往返超时
+  ERROR_CLASS_TOTAL_BUDGET_EXHAUSTED = 2;  // 总预算耗尽（后续组被跳过）
+  ERROR_CLASS_DNS_FAILURE = 3;             // 目标解析失败
+  ERROR_CLASS_CONNECTION_REFUSED = 4;      // 连接被拒
+  ERROR_CLASS_CONNECTION_RESET = 5;        // 连接被重置
+  ERROR_CLASS_IO_ERROR = 6;                // 其他 IO 错误
+  ERROR_CLASS_MALFORMED_RTSP = 7;          // RTSP 响应畸形
+  ERROR_CLASS_INVALID_SDP = 8;             // SDP 缺失或无效
+  ERROR_CLASS_UNEXPECTED_STATUS = 9;       // 意外状态码（非 200/401）
+  ERROR_CLASS_CHALLENGE_MISMATCH = 10;     // Digest 挑战不匹配（如空 nonce）
+  ERROR_CLASS_UNSUPPORTED_AUTH_SCHEME = 11; // 不支持的认证方案
 }
