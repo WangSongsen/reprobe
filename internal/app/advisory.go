@@ -22,9 +22,9 @@ const (
 // advisoryInput 是 LLM 输出的严格线上契约。未知字段——verdict、
 // reason_code、run id、目标等任何内容——都会被严格解码器拒绝。
 type advisoryInput struct {
-	SchemaVersion string   `json:"schema_version"`
-	EvidenceRefs  []string `json:"evidence_refs,omitempty"`
-	Summary       string   `json:"summary"`
+	SchemaVersion string   `json:"schema_version"`          // advisory schema 版本（"reprobe.advisory.v1"）
+	EvidenceRefs  []string `json:"evidence_refs,omitempty"` // 模型引用的 evidence/attempt ID（可为空）
+	Summary       string   `json:"summary"`                 // 模型生成的自由文本摘要
 }
 
 // RunAdvisorySubmit 按 advisory 契约校验模型输出，并为该 run 暂存它。

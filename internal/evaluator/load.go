@@ -36,87 +36,87 @@ var (
 
 // RuleSet 是一份不可变、已校验且可执行的知识快照。
 type RuleSet struct {
-	schemaVersion    string
-	knowledgeVersion string
-	rules            []rule
+	schemaVersion    string // rules schema 版本（"reprobe.rules.v1"）
+	knowledgeVersion string // 知识包版本（idempotency key 的一部分）
+	rules            []rule // 按 sequence 排序的规则列表
 }
 
 type rule struct {
-	id             string
-	sequence       int
-	defaultRule    bool
-	when           *condition
-	verdict        domain.Verdict
-	reasonCode     string
-	evidence       evidenceRequirement
-	source         source
-	scope          []string
-	knownFP        []string
-	knownFN        []string
-	bypassNotes    []string
-	unusableFields []unusableField
+	id             string              // 规则唯一 ID（大写开头）
+	sequence       int                 // 判定顺序（越小越先匹配）
+	defaultRule    bool                // 是否为 fallback 默认规则
+	when           *condition          // 匹配条件（默认规则为 nil）
+	verdict        domain.Verdict      // 命中后给出的判定
+	reasonCode     string              // 命中后给出的原因码
+	evidence       evidenceRequirement // 判定所需引用的 evidence 种类
+	source         source              // 规则来源元数据
+	scope          []string            // 适用范围
+	knownFP        []string            // 已知误报说明
+	knownFN        []string            // 已知漏报说明
+	bypassNotes    []string            // 绕过注意说明
+	unusableFields []unusableField     // 判定中禁止引用的遥测字段（含原因）
 }
 
 type condition struct {
-	op       string
-	children []*condition
-	path     string
-	want     any
-	paths    []string
+	op       string       // 操作符（all / any / eq / exists / all_equal）
+	children []*condition // 子条件（all / any 时使用）
+	path     string       // fact 路径（eq / exists 时使用）
+	want     any          // 期望值（eq 时使用）
+	paths    []string     // fact 路径列表（all_equal 时使用）
 }
 
 type evidenceRequirement struct {
-	mode  string
-	kinds []domain.AttemptKind
+	mode  string               // 引用模式（required_kinds / all_available）
+	kinds []domain.AttemptKind // 要求引用的 attempt 类别（required_kinds 时使用）
 }
 
 type source struct {
-	typeName  string
-	ref       string
-	synthetic bool
+	typeName  string // 来源类别（derived_practice / derived_synthetic / local_experiment / public_reference）
+	ref       string // 来源引用（文档或链接）
+	synthetic bool   // 是否标记为合成数据
 }
 
 type unusableField struct {
-	path   string
-	reason string
+	path   string // 不可用的遥测路径
+	reason string // 不可用原因
 }
 
 type ruleSetWire struct {
-	SchemaVersion    string     `json:"schema_version"`
-	KnowledgeVersion string     `json:"knowledge_version"`
-	Rules            []ruleWire `json:"rules"`
+	SchemaVersion    string     `json:"schema_version"`    // rules schema 版本（"reprobe.rules.v1"）
+	KnowledgeVersion string     `json:"knowledge_version"` // 知识包版本
+	Rules            []ruleWire `json:"rules"`             // 规则列表
 }
 
 type ruleWire struct {
-	ID                  string              `json:"id"`
-	Sequence            int                 `json:"sequence"`
-	Default             bool                `json:"default,omitempty"`
-	When                json.RawMessage     `json:"when,omitempty"`
-	Verdict             domain.Verdict      `json:"verdict"`
-	ReasonCode          string              `json:"reason_code"`
-	Evidence            evidenceWire        `json:"evidence"`
-	Source              sourceWire          `json:"source"`
-	Scope               []string            `json:"scope"`
-	KnownFalsePositives []string            `json:"known_false_positives"`
-	KnownFalseNegatives []string            `json:"known_false_negatives"`
-	BypassNotes         []string            `json:"bypass_notes"`
-	UnusableFields      []unusableFieldWire `json:"unusable_fields"`
+	ID                  string              `json:"id"`                    // 规则唯一 ID
+	Sequence            int                 `json:"sequence"`              // 判定顺序
+	Default             bool                `json:"default,omitempty"`     // 是否为默认规则
+	When                json.RawMessage     `json:"when,omitempty"`        // 匹配条件（JSON 原文，默认规则为 nil）
+	Verdict             domain.Verdict      `json:"verdict"`               // 命中后给出的判定
+	ReasonCode          string              `json:"reason_code"`           // 命中后给出的原因码
+	Evidence            evidenceWire        `json:"evidence"`              // evidence 引用要求
+	Source              sourceWire          `json:"source"`                // 来源元数据
+	Scope               []string            `json:"scope"`                 // 适用范围
+	KnownFalsePositives []string            `json:"known_false_positives"` // 已知误报说明
+	KnownFalseNegatives []string            `json:"known_false_negatives"` // 已知漏报说明
+	BypassNotes         []string            `json:"bypass_notes"`          // 绕过注意说明
+	UnusableFields      []unusableFieldWire `json:"unusable_fields"`       // 不可用的遥测字段
 }
 
 type evidenceWire struct {
-	Mode  string               `json:"mode"`
-	Kinds []domain.AttemptKind `json:"kinds,omitempty"`
+	Mode  string               `json:"mode"`            // 引用模式（required_kinds / all_available）
+	Kinds []domain.AttemptKind `json:"kinds,omitempty"` // 要求引用的 attempt 类别
 }
 
 type sourceWire struct {
-	Type      string `json:"type"`
-	Ref       string `json:"ref"`
-	Synthetic *bool  `json:"synthetic,omitempty"`
+	Type      string `json:"type"`                // 来源类别
+	Ref       string `json:"ref"`                 // 来源引用
+	Synthetic *bool  `json:"synthetic,omitempty"` // 是否合成（仅 derived_synthetic 允许 true）
 }
 
 type unusableFieldWire struct {
-	Path   string `json:"path"`
-	Reason string `json:"reason"`
+	Path   string `json:"path"`   // 不可用的遥测路径
+	Reason string `json:"reason"` // 不可用原因
 }
 
 type factKind uint8
@@ -128,9 +128,9 @@ const (
 )
 
 type factSpec struct {
-	kind     factKind
-	nullable bool
-	enum     map[string]bool
+	kind     factKind        // fact 值类型
+	nullable bool            // 是否允许 null
+	enum     map[string]bool // 允许的取值集合（nil 表示不限）
 }
 
 var factSpecs = buildFactSpecs()

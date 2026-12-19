@@ -52,11 +52,11 @@ const (
 // Decision 是 scheduler cell 的输出。它有意不包含任何目标数据：
 // 只有不透明的 task handle、run id 和机器可校验的 code。
 type Decision struct {
-	Action     Action `json:"action"`
-	TaskHandle string `json:"task_handle,omitempty"`
-	RunID      string `json:"run_id,omitempty"`
-	ReasonCode string `json:"reason_code,omitempty"`
-	ErrorClass string `json:"error_class,omitempty"`
+	Action     Action `json:"action"`                // 确定性指令
+	TaskHandle string `json:"task_handle,omitempty"` // 不透明的 task handle（即通过校验的 task id）
+	RunID      string `json:"run_id,omitempty"`      // 关联的 run id
+	ReasonCode string `json:"reason_code,omitempty"` // 需要 reason code 的 decision 所携带的原因码
+	ErrorClass string `json:"error_class,omitempty"` // 展示给运维的脱敏 error class
 }
 
 // 需要 reason code 的 decision 所用的 reason code。
@@ -88,7 +88,7 @@ type Config struct {
 // Dispatcher 是一个确定性的 scheduler cell。它可安全并发使用：
 // 文件系统 lease 将竞争性的 claim 线性化。
 type Dispatcher struct {
-	cfg Config
+	cfg Config // 构造时校验过的配置
 }
 
 // New 校验配置并准备状态目录。
@@ -244,10 +244,10 @@ func (d *Dispatcher) claimTask(t taskEntry, alreadyClaimed bool) Decision {
 }
 
 type taskEntry struct {
-	name    string // 状态目录内的文件名
-	handle  string // 不透明的 task handle（即通过校验的 task id）
-	created time.Time
-	taskID  string
+	name    string    // 状态目录内的文件名
+	handle  string    // 不透明的 task handle（即通过校验的 task id）
+	created time.Time // task 创建时间（FIFO 排序依据）
+	taskID  string    // 与 handle 相同的 task id，仅用于创建时间相同时的 tie-break
 }
 
 // inboxTasks 扫描并校验 inbox，隔离绕过流程的文件。
@@ -349,9 +349,9 @@ func (d *Dispatcher) resolveRunIn(stateDir string, t taskEntry) (taskID, hash, r
 // 原因 sidecar。sidecar 绝不回显 task 内容。
 func (d *Dispatcher) quarantine(state, name string) error {
 	reason := struct {
-		SchemaVersion string `json:"schema_version"`
-		ReasonClass   string `json:"reason_class"`
-		QuarantinedAt string `json:"quarantined_at"`
+		SchemaVersion string `json:"schema_version"` // 隔离 sidecar 的 schema 版本（"reprobe.quarantine.v1"）
+		ReasonClass   string `json:"reason_class"`   // 脱敏的隔离原因类别
+		QuarantinedAt string `json:"quarantined_at"` // 隔离时间戳
 	}{
 		SchemaVersion: "reprobe.quarantine.v1",
 		ReasonClass:   errClassTaskInvalid,

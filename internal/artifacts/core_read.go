@@ -24,8 +24,8 @@ func (s *Store) Core(runID string) (task, evidence, result []byte, err error) {
 	// 用固定顺序的 slice 而非 map：读取始终按 task → evidence → result 的
 	// 规范顺序执行，遍历不会随机化
 	for _, entry := range []struct {
-		name string
-		dst  *[]byte
+		name string  // core 内的文件名
+		dst  *[]byte // 接收字节的目标切片
 	}{
 		{"task.json", &task},
 		{"evidence.json", &evidence},

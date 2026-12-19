@@ -13,18 +13,28 @@ import {
 // ---------------------------------------------------------------------------
 
 export interface Budgets {
+  // 单次 attempt 的 dial/读取往返超时（v1 上限 3000ms，对应 proto timeout_ms）
   readonly roundTripTimeoutMs: number;
+  // 整个 probe 的总预算（v1 上限 20000ms，硬 deadline）
   readonly totalTimeoutMs: number;
+  // 凭据组数（v1 固定 3：匿名 / 历史凭据 / 负向对照）
   readonly maxCredentialGroups: number;
+  // 最大网络往返次数（v1 固定 6）
   readonly maxNetworkRoundTrips: number;
 }
 
 export interface ServiceConfig {
+  // 允许探测的目标列表（SAF-001：host + port + path 完全一致才算命中）
   readonly allowlist: readonly TargetTuple[];
+  // 特殊地址例外：docker lab 内部 service name（绝不包含 IP 字面量）
   readonly specialHosts: ReadonlySet<string>;
+  // 分层 budget（round trip / total / 组数 / 往返次数）
   readonly budgets: Budgets;
+  // 凭据表：credential ref -> 绑定记录（Map 语义，查找绝不命中原型链）
   readonly credentials: ReadonlyMap<string, CredentialRecord>;
+  // HMAC-SHA-256 指纹密钥（secret 注入，绝不硬编码、绝不进入证据链）
   readonly fingerprintHmacKey: string;
+  // 指纹密钥版本标识（非机密，用于轮换；长度受限且不含控制字符）
   readonly fingerprintHmacKeyId: string;
 }
 

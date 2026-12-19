@@ -14,21 +14,28 @@
 
 export type GateBusy = {
   readonly ok: false;
+  // Connect 语义码：恒为 RESOURCE_EXHAUSTED
   readonly code: 'RESOURCE_EXHAUSTED';
+  // 静态消息（该请求未被排队，probe 函数从未被调用）
   readonly message: string;
 };
 
 export type GateSuccess<T> = {
   readonly ok: true;
+  // probe 函数在 gate 持有期间执行后的返回值
   readonly value: T;
 };
 
 export type GateRunResult<T> = GateSuccess<T> | GateBusy;
 
 export interface ProbeGate {
+  // 查询 gate 当前是否被占用（不改变状态）
   readonly isBusy: () => boolean;
+  // 非阻塞地尝试持有 gate；已被占用时立即返回 false（不排队）
   readonly acquire: () => boolean;
+  // 释放 gate；成功、失败与超时都必须调用（run 的 finally 保证）
   readonly release: () => void;
+  // 持有 gate 后执行 fn，最终必定 release；gate 忙时立即返回 BUSY 且不调用 fn
   readonly run: <T>(fn: () => T | Promise<T>) => Promise<GateRunResult<T>>;
 }
 

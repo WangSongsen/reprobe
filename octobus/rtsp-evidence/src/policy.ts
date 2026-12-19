@@ -6,35 +6,57 @@ import { isIP } from 'node:net';
 // ---------------------------------------------------------------------------
 
 export interface TargetTuple {
+  // 探测目标的裸主机名或公网 IP 字面量（不含 URL scheme、userinfo 与通配符）；服务解析一次并 pin（防重绑定攻击）
   readonly host: string;
+  // 目标端口
   readonly port: number;
+  // RTSP 路径（如 /stream），以 / 开头
   readonly path: string;
 }
 
 export interface CredentialRecord {
+  // 凭据用户名；秘密值只存在于内存，绝不进入 evidence 或日志
   readonly username: string;
+  // 凭据密码；秘密值只存在于内存，绝不进入 evidence 或日志
   readonly password: string;
+  // 凭据绑定的授权域标识（对应 proto scope_id）；跨 scope 引用将被拒绝
   readonly scopeId: string;
+  // 凭据绑定的目标（SAF-002：scope + host + port + path 完全一致才放行）
   readonly target: TargetTuple;
 }
 
 export type PolicyErrorCode =
+  // credential ref 语法非法或命中保留名（__proto__ 等）
   | 'CREDENTIAL_REF_INVALID'
+  // ref 未绑定任何凭据
   | 'CREDENTIAL_NOT_FOUND'
+  // 凭据与 scope/target 绑定不一致（SAF-002）
   | 'CREDENTIAL_TARGET_MISMATCH'
+  // 目标不在 allowlist 中
   | 'ALLOWLIST_DENIED'
+  // host 不是裸主机名或 IP 字面量
   | 'HOST_INVALID'
+  // path 不以 / 开头或含控制字符
   | 'PATH_INVALID'
+  // DNS 解析出的地址类别未获授权（pin 拒绝）
   | 'ADDRESS_DENIED';
 
 export type AddressClass =
+  // 回环地址（127.0.0.0/8、::1），默认拒绝
   | 'loopback'
+  // 未指定地址（0.0.0.0、::），默认拒绝
   | 'unspecified'
+  // 链路本地地址（169.254.0.0/16、fe80::/10），默认拒绝
   | 'link_local'
+  // 组播地址，默认拒绝
   | 'multicast'
+  // 云元数据地址（169.254.169.254、fd00:ec2::254），默认拒绝
   | 'cloud_metadata'
+  // 私有网段（RFC 1918、fc00::/7），默认拒绝，除非 host 命中 special_hosts 例外
   | 'private'
+  // 公网地址，允许
   | 'public'
+  // 非 IP 字面量或无法分类，拒绝
   | 'invalid';
 
 // ---------------------------------------------------------------------------
@@ -182,7 +204,9 @@ function extractEmbeddedIpv4(normalized: string): string | undefined {
 // ---------------------------------------------------------------------------
 
 export type PinOutcome =
+  // pin 成功：解析出的每个地址都通过特殊地址检查，pinnedIp 是 pin 住的第一个地址，后续 dial 只连它
   | { readonly ok: true; readonly pinnedIp: string }
+  // pin 拒绝：解析为空或含未授权地址类别；message 为静态文本，绝不回显解析出的 IP
   | { readonly ok: false; readonly code: 'ADDRESS_DENIED'; readonly message: string };
 
 export function pinAddress(
@@ -284,25 +308,37 @@ export function redactSecrets(text: string, secrets: Iterable<string>): string {
 // ---------------------------------------------------------------------------
 
 export interface AuthorizeDeps {
+  // 凭据表：ref -> 绑定记录；用 Map 语义查询，绝不命中原型链
   readonly credentials: ReadonlyMap<string, CredentialRecord>;
+  // DNS 解析注入（真实 transport 为 node:dns/promises）；authorizeProbe 对每个 host 恰好解析一次并 pin
   readonly resolveDns: (host: string) => string[] | Promise<string[]>;
+  // 目标 dial 注入：authorizeProbe 成功时恰好调用一次，拒绝路径绝不调用（T8 契约）
   readonly dial: (pinnedIp: string, host: string, port: number, path: string) => unknown;
+  // HMAC-SHA-256 指纹密钥（运行时注入，绝不硬编码，绝不进入证据链）
   readonly fingerprintKey: string;
+  // 指纹密钥版本标识（非机密，进入 fingerprint 前缀用于轮换与校验方选择）
   readonly fingerprintKeyId: string;
 }
 
 export interface AuthorizeSuccess {
   readonly ok: true;
+  // 通过绑定校验的凭据记录（scope + host + port + path 与请求一致）
   readonly credential: CredentialRecord;
+  // DNS pin 住的第一个地址；probe 只 dial 它（防 rebinding）
   readonly pinnedIp: string;
+  // 目标的 HMAC-SHA-256 指纹（hmac-sha256:<key_id>:<hex>），证据链以此引用目标而不泄漏明文
   readonly targetFingerprint: string;
+  // 凭据的 HMAC 指纹（ref + scope/target 绑定），有意排除 username/password
   readonly credentialFingerprint: string;
 }
 
 export interface AuthorizeDenial {
   readonly ok: false;
+  // 拒绝原因码（与设计契约的错误表一致）
   readonly code: PolicyErrorCode;
+  // 静态错误消息（经过脱敏，绝不携带秘密或解析出的地址）
   readonly message: string;
+  // 目标指纹；绑定不符 / allowlist / 地址拒绝路径附带，供审计关联目标
   readonly targetFingerprint?: string;
 }
 

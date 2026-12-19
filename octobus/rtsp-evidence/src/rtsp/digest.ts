@@ -13,14 +13,28 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import { parseWwwAuthenticate } from './parser.js';
 
-export type DigestAlgorithm = 'MD5' | 'MD5-sess' | 'SHA-256' | 'SHA-256-sess';
+export type DigestAlgorithm =
+  // RFC 7616 默认算法
+  | 'MD5'
+  // MD5 会话变体（-sess 算法要求 qop=auth，否则 fail closed）
+  | 'MD5-sess'
+  // SHA-256
+  | 'SHA-256'
+  // SHA-256 会话变体（-sess 算法要求 qop=auth，否则 fail closed）
+  | 'SHA-256-sess';
 
 export interface DigestChallenge {
+  // 认证 realm（目标声明）；三组 attempt 的 realm 指纹一致性是判定依据之一
   readonly realm: string;
+  // 服务器 nonce（挑战必填，缺失即 challenge_mismatch）
   readonly nonce: string;
+  // opaque 值（RFC 7616）；挑战未提供时为 null
   readonly opaque: string | null;
+  // qop 列表（小写）；为空表示服务器未提供 qop
   readonly qop: readonly string[];
+  // 算法（规范化后的标准名）
   readonly algorithm: DigestAlgorithm;
+  // stale 标志（true 表示服务器提示用新 nonce 重试）
   readonly stale: boolean;
 }
 
@@ -188,12 +202,19 @@ export function formatNc(counter: number): string {
 // ---------------------------------------------------------------------------
 
 export interface AuthorizationInput {
+  // 认证用户名
   readonly username: string;
+  // 认证密码（仅用于 HA1 计算，绝不以明文进入 header）
   readonly password: string;
+  // 请求方法（RTSP 场景恒为 DESCRIBE）
   readonly method: string;
+  // 请求 URI（Digest response 计算与 header 回显使用）
   readonly uri: string;
+  // 已解析的 Digest challenge
   readonly challenge: DigestChallenge;
+  // cnonce 注入（缺省随机生成 128 位十六进制）
   readonly cnonce?: string;
+  // nonce 计数注入（缺省为 1）
   readonly nc?: number;
 }
 
@@ -256,9 +277,13 @@ function quote(value: string): string {
 // ---------------------------------------------------------------------------
 
 export type AuthDecision =
+  // 存在一致的 Digest challenge（多个重复 challenge 时取第一个，重复次数见 duplicateCount）
   | { readonly kind: 'digest'; readonly challenge: DigestChallenge; readonly duplicateCount: number }
+  // 多个 challenge 相互冲突或解析畸形（fail closed）
   | { readonly kind: 'conflict'; readonly message: string }
+  // 只提供非 Digest 方案（如 Basic）；凭据绝不发送（SAF-003）
   | { readonly kind: 'unsupported'; readonly schemes: readonly string[] }
+  // 没有任何 challenge
   | { readonly kind: 'none' };
 
 export function decideAuth(wwwAuthenticateValues: readonly string[]): AuthDecision {

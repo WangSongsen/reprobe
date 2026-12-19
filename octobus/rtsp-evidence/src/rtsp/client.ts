@@ -35,55 +35,82 @@ export const DEFAULT_USER_AGENT = 'reprobe-rtsp-evidence/0.1.0';
 // probe 层的判断。client 从不产生
 // 这三个成员。
 export type RtspErrorClass =
+  // 单次往返超时
   | 'deadline_exceeded'
+  // 目标解析失败
   | 'dns_failure'
+  // 连接被拒
   | 'connection_refused'
+  // 连接被重置
   | 'connection_reset'
+  // 其他 IO 错误
   | 'io_error'
+  // RTSP 响应畸形
   | 'malformed_rtsp'
+  // Digest 挑战不匹配（如空 nonce）
   | 'challenge_mismatch'
+  // 不支持的认证方案
   | 'unsupported_auth_scheme'
+  // SDP 缺失或无效
   | 'invalid_sdp'
+  // 意外状态码（非 200 / 401）
   | 'unexpected_status';
 
 export interface DescribeTarget {
   readonly host: string; // RTSP URI / Host 语义使用的原始 host
   readonly connectHost?: string; // 要 dial 的被 pin 地址（默认等于 host）
+  // 目标端口
   readonly port: number;
+  // RTSP 路径（如 /stream），以 / 开头
   readonly path: string;
 }
 
 export interface DigestCredential {
+  // 认证用户名（Digest Authorization 头使用）
   readonly username: string;
+  // 认证密码（仅用于 Digest response 计算；绝不进入日志或证据链）
   readonly password: string;
 }
 
 // 已连接 socket 的窄结构视图；net.Socket 满足该接口。
 export interface SocketLike {
+  // 事件订阅窄视图：只覆盖 probe 需要的 data / end / error 三种事件
   on(event: 'data', listener: (chunk: Buffer) => void): unknown;
   once(event: 'end', listener: () => void): unknown;
   once(event: 'error', listener: (error: Error) => void): unknown;
   off(event: 'data', listener: (chunk: Buffer) => void): unknown;
   off(event: 'end', listener: () => void): unknown;
   off(event: 'error', listener: (error: Error) => void): unknown;
+  // 写请求字节；返回是否立即 flush（与 net.Socket 语义一致）
   write(chunk: Buffer): boolean;
+  // 销毁 socket；performDescribe 的每条退出路径（含错误与 deadline）都必须调用
   destroy(error?: Error): unknown;
 }
 
 export interface DescribeOptions {
+  // 本次 attempt 的 dial/读取往返超时预算（v1 固定 3000ms）
   readonly roundTripTimeoutMs: number;
+  // dial 注入；缺省使用 node:net 直连
   readonly dial?: (connectHost: string, port: number) => Promise<SocketLike>;
+  // 单调时钟注入（默认 performance.now）
   readonly now?: () => number;
+  // User-Agent 注入；缺省 DEFAULT_USER_AGENT
   readonly userAgent?: string;
 }
 
 export type DescribeOutcome =
+  // 收到完整响应（状态码 verdict 与 SDP 有效性由 probe 层归类）
   | {
       readonly kind: 'response';
+      // RTSP 状态码（如 401 / 200）
       readonly statusCode: number;
+      // 响应 header 表（小写 key，同名字段保留多值）
       readonly headers: ReadonlyMap<string, readonly string[]>;
+      // 响应 body（按 Content-Length 截取）
       readonly body: Buffer;
+      // 从 dial 前到响应解析的耗时（整数毫秒，单调时钟）
       readonly latencyMs: number;
+      // 本次 attempt 实际发出的请求数（带认证重发时为 2，否则为 1）
       readonly requestsSent: number;
       // 本次 attempt 消耗了 Digest challenge 时存在（执行了带认证的
       // 重发）。probe 对该 realm 取 fingerprint 以便跨 attempt 比较；
@@ -91,17 +118,26 @@ export type DescribeOutcome =
       // 响应中此字段缺席。
       readonly challengeRealm?: string;
     }
+  // 目标只提供不支持的认证方案（如 Basic）；凭据绝不发送（SAF-003）
   | {
       readonly kind: 'unsupported_auth';
+      // 目标要求的认证方案名（小写 token，如 basic）
       readonly scheme: string;
+      // 触发该 outcome 的响应状态码（通常为 401）
       readonly statusCode: number;
+      // 从 dial 前到响应解析的耗时（整数毫秒，单调时钟）
       readonly latencyMs: number;
+      // 本次 attempt 实际发出的请求数（恒为 1，绝不带认证重发）
       readonly requestsSent: number;
     }
+  // transport / protocol 错误
   | {
       readonly kind: 'error';
+      // 受限错误分类（client 只产生 transport/protocol 子集）
       readonly errorClass: RtspErrorClass;
+      // 静态错误消息（不含秘密，不回显原始响应字节）
       readonly message: string;
+      // 从 dial 前到失败的耗时（整数毫秒，单调时钟）
       readonly latencyMs: number;
     };
 

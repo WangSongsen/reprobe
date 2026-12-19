@@ -16,10 +16,10 @@ import (
 
 // DispatchConfig 携带单轮 dispatch 所需的、由 CLI 解析出的输入。
 type DispatchConfig struct {
-	TasksDir       string
-	ArtifactsRoot  string
-	KnowledgeRules string
-	Key            artifacts.Key
+	TasksDir       string        // task 状态目录
+	ArtifactsRoot  string        // artifacts 树根目录
+	KnowledgeRules string        // 知识规则包文件路径
+	Key            artifacts.Key // 运行时 HMAC 密钥
 }
 
 // DispatchNext 运行一次确定性的 scheduler cell 并返回其决策。

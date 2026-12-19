@@ -12,8 +12,8 @@ import (
 var errEvaluation = errors.New("knowledge evaluation failed closed")
 
 type factValue struct {
-	present bool
-	value   any
+	present bool // fact 是否存在于证据快照：每个 attempt 的六个 fact 恒生成
+	value   any  // fact 值；attempt 中该字段缺席时为 nil（exists 语义依赖它）
 }
 
 // Evaluate 将第一条匹配的声明式规则应用到已校验的 evidence 上。

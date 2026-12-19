@@ -45,35 +45,35 @@ const (
 
 // EvidenceBundle 是经过脱敏的 JSON artifact。RPC wire 类型由代码生成。
 type EvidenceBundle struct {
-	SchemaVersion     string    `json:"schema_version"`
-	EvidenceID        string    `json:"evidence_id"`
-	RunID             string    `json:"run_id"`
-	FingerprintKeyID  string    `json:"fingerprint_key_id"`
-	TargetFingerprint string    `json:"target_fingerprint"`
-	Probe             ProbeSpec `json:"probe"`
-	Attempts          []Attempt `json:"attempts"`
-	CollectorVersion  string    `json:"collector_version"`
-	CollectedAt       string    `json:"collected_at"`
+	SchemaVersion     string    `json:"schema_version"`     // evidence schema 版本（"reprobe.evidence.v1"）
+	EvidenceID        string    `json:"evidence_id"`        // 证据包唯一 ID（服务生成）
+	RunID             string    `json:"run_id"`             // 回显请求的 run_id，调用方必须校验与请求一致，防止证据串包
+	FingerprintKeyID  string    `json:"fingerprint_key_id"` // HMAC 指纹密钥的版本标识（非机密，用于密钥轮换与校验方选择）
+	TargetFingerprint string    `json:"target_fingerprint"` // 目标的 HMAC-SHA-256 指纹（形如 hmac-sha256:<key_id>:<hex>），供证据链引用目标而不泄漏明文
+	Probe             ProbeSpec `json:"probe"`              // 探测规格快照（协议、方法、预算），随证据一起封存
+	Attempts          []Attempt `json:"attempts"`           // 三组因果尝试序列（匿名 → 历史凭据 → 负向对照）
+	CollectorVersion  string    `json:"collector_version"`  // 采集器（rtsp-evidence 服务）版本
+	CollectedAt       string    `json:"collected_at"`       // 采集时间戳（服务侧时钟）
 }
 
 type ProbeSpec struct {
-	Protocol             string `json:"protocol"`
-	Method               string `json:"method"`
-	TimeoutMS            uint32 `json:"timeout_ms"`
-	CredentialGroups     uint32 `json:"credential_groups"`
-	MaxNetworkRoundTrips uint32 `json:"max_network_round_trips"`
+	Protocol             string `json:"protocol"`                // 探测协议（"rtsp"）
+	Method               string `json:"method"`                  // RTSP 方法（"DESCRIBE"）
+	TimeoutMS            uint32 `json:"timeout_ms"`              // 单次往返超时（3000ms）
+	CredentialGroups     uint32 `json:"credential_groups"`       // 凭据组数（3：匿名 / 历史凭据 / 负向对照）
+	MaxNetworkRoundTrips uint32 `json:"max_network_round_trips"` // 最大网络往返次数（6）
 }
 
 type Attempt struct {
-	ID               string         `json:"id"`
-	Kind             AttemptKind    `json:"kind"`
-	Outcome          AttemptOutcome `json:"outcome"`
-	RTSPStatus       *uint32        `json:"rtsp_status"`
-	AuthScheme       *AuthScheme    `json:"auth_scheme"`
-	RealmFingerprint *string        `json:"realm_fingerprint"`
-	SDPValid         *bool          `json:"sdp_valid"`
-	ErrorClass       *ErrorClass    `json:"error_class"`
-	LatencyMS        *uint32        `json:"latency_ms"`
+	ID               string         `json:"id"`                // 尝试唯一 ID
+	Kind             AttemptKind    `json:"kind"`              // 尝试类别（匿名 / 历史凭据 / 负向对照）
+	Outcome          AttemptOutcome `json:"outcome"`           // 尝试结果
+	RTSPStatus       *uint32        `json:"rtsp_status"`       // RTSP 状态码（仅当收到响应时存在，如 401/200）
+	AuthScheme       *AuthScheme    `json:"auth_scheme"`       // 目标要求的认证方案（仅当目标发出挑战时存在）
+	RealmFingerprint *string        `json:"realm_fingerprint"` // 认证 realm 的 HMAC 指纹；三组尝试的 realm 指纹一致性是判定依据之一
+	SDPValid         *bool          `json:"sdp_valid"`         // 仅当响应携带可评估的 SDP 时存在；200 但 SDP 缺失或无效时为 false
+	ErrorClass       *ErrorClass    `json:"error_class"`       // 错误类别；accepted 与 rejected 时缺席
+	LatencyMS        *uint32        `json:"latency_ms"`        // 从拨号前到响应解析/失败的耗时（毫秒）；拨号从未开始时缺席
 }
 
 var (

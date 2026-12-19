@@ -19,10 +19,10 @@ import (
 // 之间崩溃会留下一个 stale lease，由
 // ReconcileLease 分类。
 type probeLease struct {
-	SchemaVersion string `json:"schema_version"`
-	TaskOwner     string `json:"task_owner"`
-	RunOwner      string `json:"run_owner"`
-	ClaimedAt     string `json:"claimed_at"`
+	SchemaVersion string `json:"schema_version"` // lease schema 版本（"reprobe.probe-lease.v1"）
+	TaskOwner     string `json:"task_owner"`     // 持有 lease 的 task handle
+	RunOwner      string `json:"run_owner"`      // CLI 在 probe 开始后附加的 run id（claim-crash 窗口期为空）
+	ClaimedAt     string `json:"claimed_at"`     // lease 创建时间
 }
 
 const (
@@ -37,7 +37,7 @@ var (
 
 // ReconcileResult 描述一轮调度开始前的 lease 状态。
 type ReconcileResult struct {
-	LeaseExists   bool
+	LeaseExists   bool // 磁盘上存在 probe lease 文件
 	LeaseInvalid  bool // 不可读或 schema 非法：fail closed
 	Ownerless     bool // run owner 从未填写：claim-crash 窗口
 	OwnerMismatch bool // run owner 属于另一个 task：fail closed
@@ -206,10 +206,10 @@ func (d *Dispatcher) writeLease(lease probeLease) error {
 // appendLeaseEvent 向 lease 事件日志追加一行经过脱敏的审计记录。
 func (d *Dispatcher) appendLeaseEvent(event, runID, taskOwner string) error {
 	line := struct {
-		Event     string `json:"event"`
-		RunID     string `json:"run_id,omitempty"`
-		TaskOwner string `json:"task_owner,omitempty"`
-		At        string `json:"at"`
+		Event     string `json:"event"`                // 事件名（如 stale_after_probe）
+		RunID     string `json:"run_id,omitempty"`     // 关联 run id（可选）
+		TaskOwner string `json:"task_owner,omitempty"` // 关联 task handle（可选）
+		At        string `json:"at"`                   // 事件时间戳
 	}{
 		Event:     event,
 		RunID:     runID,

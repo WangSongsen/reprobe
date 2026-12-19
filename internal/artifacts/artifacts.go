@@ -81,9 +81,9 @@ var (
 
 // Store 持有 artifacts 树。可安全并发使用。
 type Store struct {
-	mu   sync.Mutex
-	root string
-	key  Key
+	mu   sync.Mutex // 串行化进程内的并发访问
+	root string     // artifacts 树根目录
+	key  Key        // 运行时 HMAC 密钥（从不落盘）
 }
 
 // Open 在 root 下准备 artifacts 树（design §11.1：runs/ 与 idempotency/）。
@@ -103,11 +103,11 @@ func Open(root string, key Key) (*Store, error) {
 
 // Run 是单个 run 目录的句柄。零值不可用。
 type Run struct {
-	store              *Store
-	runID              string
-	taskID             string
-	normalizedTaskHash string
-	knowledgeVersion   string
+	store              *Store // 所属 Store
+	runID              string // run 唯一 ID
+	taskID             string // 幂等键中的 task id
+	normalizedTaskHash string // 幂等键中的规范化 task 哈希
+	knowledgeVersion   string // 幂等键中的知识包版本
 }
 
 // ID 返回 run id。run 内的每个 artifact 都引用它。

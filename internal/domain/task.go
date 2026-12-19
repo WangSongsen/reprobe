@@ -28,36 +28,36 @@ const (
 )
 
 type RetestTask struct {
-	SchemaVersion string        `json:"schema_version"`
-	TaskID        string        `json:"task_id"`
-	CreatedAt     string        `json:"created_at"`
-	Target        Target        `json:"target"`
-	Finding       Finding       `json:"finding"`
-	Authorization Authorization `json:"authorization"`
+	SchemaVersion string        `json:"schema_version"` // task schema 版本（"reprobe.task.v1"）
+	TaskID        string        `json:"task_id"`        // 任务唯一 ID，也是 dispatcher 签发的不透明 handle
+	CreatedAt     string        `json:"created_at"`     // 任务创建时间（RFC 3339）
+	Target        Target        `json:"target"`         // 探测目标四元组（host/port/path/transport）
+	Finding       Finding       `json:"finding"`        // 上游发现记录（本次复测要验证的历史结论）
+	Authorization Authorization `json:"authorization"`  // 授权域绑定（scope）
 }
 
 type Target struct {
-	Host      string    `json:"host"`
-	Port      uint16    `json:"port"`
-	Path      string    `json:"path"`
-	Transport Transport `json:"transport"`
+	Host      string    `json:"host"`      // 裸主机名或公网 IP 字面量（不允许 URL scheme、userinfo、通配符、loopback）
+	Port      uint16    `json:"port"`      // 目标端口
+	Path      string    `json:"path"`      // RTSP 路径（如 /stream），以 / 开头
+	Transport Transport `json:"transport"` // 传输协议（v1 仅 tcp）
 }
 
 type Finding struct {
-	Kind            FindingKind `json:"kind"`
-	SourceFindingID string      `json:"source_finding_id"`
-	CredentialRef   string      `json:"credential_ref"`
-	ObservedAt      string      `json:"observed_at"`
+	Kind            FindingKind `json:"kind"`              // 发现类别（仅 rtsp_weak_credential）
+	SourceFindingID string      `json:"source_finding_id"` // 上游发现记录 ID，同时作为 authorization receipt ref
+	CredentialRef   string      `json:"credential_ref"`    // 凭据引用（标识符，不是密码）
+	ObservedAt      string      `json:"observed_at"`       // 发现观测时间（RFC 3339）
 }
 
 type Authorization struct {
-	ScopeID string `json:"scope_id"`
+	ScopeID string `json:"scope_id"` // 授权域标识；凭据与目标必须绑定到同一 scope
 }
 
 // TaskPolicy 保存一个 capability 实例的公开 allowlist。
 type TaskPolicy struct {
-	ScopeID string
-	Targets []Target
+	ScopeID string   // capability 实例的授权域
+	Targets []Target // allowlist 中的目标元组集合
 }
 
 var (

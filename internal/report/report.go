@@ -22,47 +22,47 @@ const SchemaVersion = "reprobe.report.v1"
 // 确定性结果可独立成立。在序列化后的 report 中，NonAuthoritative
 // 恒为 true（设计 §5.4）：消费者绝不能把 advisory 误认为确定性部分。
 type Advisory struct {
-	NonAuthoritative bool     `json:"non_authoritative"`
-	Summary          string   `json:"summary"`
-	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
+	NonAuthoritative bool     `json:"non_authoritative"`       // 序列化时恒为 true：消费者绝不能把 advisory 误认为确定性部分
+	Summary          string   `json:"summary"`                 // 模型生成的自由文本摘要
+	EvidenceRefs     []string `json:"evidence_refs,omitempty"` // 引用的 evidence/attempt ID
 }
 
 // Report 是单个 run 的已组装、已脱敏的发现。
 type Report struct {
-	SchemaVersion     string     `json:"schema_version"`
-	RunID             string     `json:"run_id"`
-	TaskID            string     `json:"task_id"`
-	Verdict           string     `json:"verdict"`
-	ReasonCode        string     `json:"reason_code"`
-	EvidenceRefs      []string   `json:"evidence_refs"`
-	KnowledgeRuleIDs  []string   `json:"knowledge_rule_ids"`
-	KnowledgeVersion  string     `json:"knowledge_version"`
-	EvaluatorVersion  string     `json:"evaluator_version"`
-	AssetAlias        string     `json:"asset_alias,omitempty"`
-	TargetFingerprint string     `json:"target_fingerprint"`
-	Attempts          []attempt  `json:"attempts"`
-	RuleNotes         []ruleNote `json:"rule_notes"`
-	Limitations       []string   `json:"limitations"`
-	Advisory          *Advisory  `json:"advisory,omitempty"`
-	GeneratedAt       string     `json:"generated_at"`
+	SchemaVersion     string     `json:"schema_version"`        // report schema 版本（"reprobe.report.v1"）
+	RunID             string     `json:"run_id"`                // 关联 run id
+	TaskID            string     `json:"task_id"`               // 关联 task id
+	Verdict           string     `json:"verdict"`               // 确定性判定
+	ReasonCode        string     `json:"reason_code"`           // 判定原因码
+	EvidenceRefs      []string   `json:"evidence_refs"`         // 判定所引用的 evidence/attempt ID
+	KnowledgeRuleIDs  []string   `json:"knowledge_rule_ids"`    // 命中的知识规则 ID
+	KnowledgeVersion  string     `json:"knowledge_version"`     // 知识包版本
+	EvaluatorVersion  string     `json:"evaluator_version"`     // 评估器版本
+	AssetAlias        string     `json:"asset_alias,omitempty"` // 目标别名（仅展示用，可为空）
+	TargetFingerprint string     `json:"target_fingerprint"`    // 目标 HMAC fingerprint（不泄漏明文地址）
+	Attempts          []attempt  `json:"attempts"`              // 脱敏后的尝试摘要
+	RuleNotes         []ruleNote `json:"rule_notes"`            // 命中规则的说明元数据
+	Limitations       []string   `json:"limitations"`           // 结论边界说明
+	Advisory          *Advisory  `json:"advisory,omitempty"`    // 非权威模型建议（可为 nil）
+	GeneratedAt       string     `json:"generated_at"`          // 生成时间戳
 }
 
 type attempt struct {
-	Kind        string `json:"kind"`
-	Outcome     string `json:"outcome"`
-	RTSPStatus  string `json:"rtsp_status,omitempty"`
-	AuthScheme  string `json:"auth_scheme,omitempty"`
-	ErrorClass  string `json:"error_class,omitempty"`
-	LatencyMS   string `json:"latency_ms,omitempty"`
-	RealmFinger string `json:"realm_fingerprint"`
+	Kind        string `json:"kind"`                  // 尝试类别
+	Outcome     string `json:"outcome"`               // 尝试结果
+	RTSPStatus  string `json:"rtsp_status,omitempty"` // RTSP 状态码（脱敏字符串）
+	AuthScheme  string `json:"auth_scheme,omitempty"` // 认证方案
+	ErrorClass  string `json:"error_class,omitempty"` // 错误类别
+	LatencyMS   string `json:"latency_ms,omitempty"`  // 耗时（毫秒）
+	RealmFinger string `json:"realm_fingerprint"`     // 认证 realm 的 HMAC 指纹
 }
 
 type ruleNote struct {
-	RuleID              string   `json:"rule_id"`
-	Scope               []string `json:"scope,omitempty"`
-	KnownFalsePositives []string `json:"known_false_positives,omitempty"`
-	KnownFalseNegatives []string `json:"known_false_negatives,omitempty"`
-	BypassNotes         []string `json:"bypass_notes,omitempty"`
+	RuleID              string   `json:"rule_id"`                         // 规则 ID
+	Scope               []string `json:"scope,omitempty"`                 // 适用范围
+	KnownFalsePositives []string `json:"known_false_positives,omitempty"` // 已知误报
+	KnownFalseNegatives []string `json:"known_false_negatives,omitempty"` // 已知漏报
+	BypassNotes         []string `json:"bypass_notes,omitempty"`          // 绕过注意
 }
 
 // Build 校验跨 artifact 引用并组装 report。advisory 存在时原样携带，

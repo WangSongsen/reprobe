@@ -16,28 +16,28 @@ const (
 )
 
 type RetestResult struct {
-	SchemaVersion      string   `json:"schema_version"`
-	TaskID             string   `json:"task_id"`
-	RunID              string   `json:"run_id"`
-	Verdict            Verdict  `json:"verdict"`
-	ReasonCode         string   `json:"reason_code"`
-	EvidenceRefs       []string `json:"evidence_refs"`
-	KnowledgeRuleIDs   []string `json:"knowledge_rule_ids"`
-	KnowledgeVersion   string   `json:"knowledge_version"`
-	EvaluatorVersion   string   `json:"evaluator_version"`
-	NormalizedTaskHash string   `json:"normalized_task_hash"`
-	EvaluatedAt        string   `json:"evaluated_at"`
+	SchemaVersion      string   `json:"schema_version"`       // result schema 版本（"reprobe.result.v1"）
+	TaskID             string   `json:"task_id"`              // 关联任务 ID
+	RunID              string   `json:"run_id"`               // 本次复测 run 的标识
+	Verdict            Verdict  `json:"verdict"`              // 确定性判定（confirmed / fixed / unauthorized / inconclusive）
+	ReasonCode         string   `json:"reason_code"`          // 判定原因码（机器可读）
+	EvidenceRefs       []string `json:"evidence_refs"`        // 判定所引用的 evidence/attempt ID
+	KnowledgeRuleIDs   []string `json:"knowledge_rule_ids"`   // 命中的知识规则 ID
+	KnowledgeVersion   string   `json:"knowledge_version"`    // 知识包版本
+	EvaluatorVersion   string   `json:"evaluator_version"`    // 评估器版本
+	NormalizedTaskHash string   `json:"normalized_task_hash"` // 规范化 task 的 SHA-256 哈希（sha256:<hex>）
+	EvaluatedAt        string   `json:"evaluated_at"`         // 判定时间戳
 }
 
 // Result 是在应用层把 task 元数据和 artifact 时间戳绑定进
 // RetestResult 之前的确定性知识决策。它有意不包含任何 Prompt
 // 或 advisory 字段。
 type Result struct {
-	Verdict          Verdict  `json:"verdict"`
-	ReasonCode       string   `json:"reason_code"`
-	EvidenceRefs     []string `json:"evidence_refs"`
-	KnowledgeRuleIDs []string `json:"knowledge_rule_ids"`
-	KnowledgeVersion string   `json:"knowledge_version"`
+	Verdict          Verdict  `json:"verdict"`            // 确定性判定
+	ReasonCode       string   `json:"reason_code"`        // 判定原因码
+	EvidenceRefs     []string `json:"evidence_refs"`      // 判定所引用的 evidence/attempt ID
+	KnowledgeRuleIDs []string `json:"knowledge_rule_ids"` // 命中的知识规则 ID
+	KnowledgeVersion string   `json:"knowledge_version"`  // 知识包版本
 }
 
 var (

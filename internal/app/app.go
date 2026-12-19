@@ -18,11 +18,11 @@ import (
 
 // Env 汇总所有用例共享的、由 CLI 解析出的输入。
 type Env struct {
-	TasksDir         string
-	ArtifactsRoot    string
-	KnowledgeRules   string
-	Key              artifacts.Key
-	EvaluatorVersion string
+	TasksDir         string        // task 状态目录（inbox/processing/done/failed）
+	ArtifactsRoot    string        // artifacts 树根目录
+	KnowledgeRules   string        // 知识规则包文件路径
+	Key              artifacts.Key // 运行时 HMAC 密钥（从不落盘）
+	EvaluatorVersion string        // 评估器版本（写入 result 与 report）
 }
 
 // Rules 加载并校验机器可读的知识包。
@@ -74,12 +74,12 @@ func (e Env) MoveTaskToFailed(handle string) error {
 // failureRecord 是脱敏后的失败 artifact（设计 §11.1）。它绝不
 // 回显 task 内容、RPC 错误文本或目标数据。
 type failureRecord struct {
-	SchemaVersion string `json:"schema_version"`
-	FailureID     string `json:"failure_id"`
-	TaskID        string `json:"task_id,omitempty"`
-	RunID         string `json:"run_id,omitempty"`
-	ErrorClass    string `json:"error_class"`
-	At            string `json:"at"`
+	SchemaVersion string `json:"schema_version"`    // failure schema 版本（"reprobe.failure.v1"）
+	FailureID     string `json:"failure_id"`        // 失败记录唯一 ID
+	TaskID        string `json:"task_id,omitempty"` // 关联 task id（可选）
+	RunID         string `json:"run_id,omitempty"`  // 关联 run id（可选）
+	ErrorClass    string `json:"error_class"`       // 脱敏的失败类别
+	At            string `json:"at"`                // 失败时间戳
 }
 
 // WriteFailureArtifact 将脱敏后的失败记录持久化到

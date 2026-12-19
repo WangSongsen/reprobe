@@ -101,17 +101,17 @@ func RunFinalize(ctx context.Context, env Env, runID, alias string) error {
 // auditManifest 是本地的组件/哈希记录；OctoBus 日志引用由宿主机侧
 // 的 audit 步骤附加（设计 §11.3）。
 type auditManifest struct {
-	SchemaVersion       string   `json:"schema_version"`
-	RunID               string   `json:"run_id"`
-	TaskID              string   `json:"task_id"`
-	KnowledgeVersion    string   `json:"knowledge_version"`
-	EvaluatorVersion    string   `json:"evaluator_version"`
-	ReportSchemaVersion string   `json:"report_schema_version"`
-	AssembledAt         string   `json:"assembled_at"`
-	LogRefs             []logRef `json:"log_refs"`
+	SchemaVersion       string   `json:"schema_version"`        // audit manifest schema 版本（"reprobe.audit-manifest.v1"）
+	RunID               string   `json:"run_id"`                // 关联 run id
+	TaskID              string   `json:"task_id"`               // 关联 task id
+	KnowledgeVersion    string   `json:"knowledge_version"`     // 知识包版本
+	EvaluatorVersion    string   `json:"evaluator_version"`     // 评估器版本
+	ReportSchemaVersion string   `json:"report_schema_version"` // report schema 版本
+	AssembledAt         string   `json:"assembled_at"`          // 组装时间戳
+	LogRefs             []logRef `json:"log_refs"`              // 宿主机侧附加的日志引用（按行哈希）
 }
 
 type logRef struct {
-	Source   string `json:"source"`
-	LineHash string `json:"line_hash"`
+	Source   string `json:"source"`    // 日志来源（如 octobus）
+	LineHash string `json:"line_hash"` // 单行日志的 SHA-256 哈希
 }

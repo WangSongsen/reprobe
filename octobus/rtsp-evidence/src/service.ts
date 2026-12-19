@@ -52,6 +52,7 @@ const MAX_RECEIPT_LENGTH = 256;
 const MAX_SCOPE_LENGTH = 256;
 const MAX_ALIAS_LENGTH = 64;
 
+// 服务拒绝码：策略拒绝码（PolicyErrorCode）加上请求 schema 非法的 REQUEST_INVALID
 export type ServiceDenialCode = PolicyErrorCode | 'REQUEST_INVALID';
 
 // Connect code 语义：PERMISSION_DENIED 映射到 Connect CodePermissionDenied，
@@ -67,49 +68,80 @@ export class ServiceError extends Error {
 }
 
 export interface FailureArtifact {
+  // 失败 artifact 的 schema 版本（恒为 reprobe.failure.v1）
   readonly schema: 'reprobe.failure.v1';
+  // 本次失败的唯一 ID（服务生成）
   readonly failure_id: string;
+  // 触发失败的 RPC 方法（恒为 RetestRTSPWeakCredential）
   readonly method: typeof SERVICE_METHOD;
+  // 请求的 run_id；非法时降级为 '[invalid]'，绝不因此阻断 artifact 写出
   readonly run_id: string;
+  // 脱敏拒绝原因码（REQUEST_INVALID 或策略拒绝码）
   readonly reason_code: ServiceDenialCode;
+  // 静态拒绝消息（不含秘密、不含原始目标）
   readonly message: string;
+  // 目标指纹；仅策略拒绝路径附带，容量拒绝不产生 artifact
   readonly target_fingerprint?: string;
+  // 失败发生时间（服务侧时钟，ISO 8601）
   readonly occurred_at: string;
+  // 判别字段：恒为 false（failure artifact 不含 evidence 内容）
   readonly evidence: false;
 }
 
 export interface EvidenceLogLine {
+  // 服务方法名（恒为 RetestRTSPWeakCredential）
   readonly method: typeof SERVICE_METHOD;
+  // 请求的 run_id，与网关访问日志 User-Agent "reprobe/<run_id>" 关联审计（FR-008）
   readonly run_id: string;
+  // 证据包唯一 ID（与 evidence bundle 回显一致）
   readonly evidence_id: string;
+  // 审计事件 ID（与网关 access.log 记录关联）
   readonly audit_event_id: string;
+  // 目标 HMAC 指纹（不泄漏明文目标地址）
   readonly target_fingerprint: string;
+  // probe 级粗粒度 outcome（complete / inconclusive），不是 verdict
   readonly outcome: ProbeResult['outcome'];
+  // probe 总耗时（整数毫秒，单调时钟）
   readonly elapsed_ms: number;
+  // 各 attempt 的脱敏摘要（枚举名均为小写）
   readonly attempts: readonly {
+    // attempt 类别（anonymous / historical_credential / negative_control）
     readonly kind: string;
+    // attempt outcome 枚举名（accepted / rejected / …）
     readonly outcome: string;
+    // 错误类别枚举名；ACCEPTED 与 REJECTED 时为 null
     readonly error_class: string | null;
+    // 认证 realm 的 HMAC 指纹；目标未发出挑战时为 null
     readonly realm_fingerprint: string | null;
   }[];
 }
 
 export interface EvidenceServiceDeps {
+  // 通过严格校验的服务配置（allowlist / special_hosts / budgets / 凭据表 / 指纹密钥）
   readonly config: ServiceConfig;
+  // 非阻塞的单 probe 容量 gate（SAF-004）；被占用时立即 ResourceExhausted，不排队
   readonly gate: ProbeGate;
+  // DNS 解析注入；authorizeProbe 对每个 host 恰好解析一次并 pin（防重绑定）
   readonly resolveDns: (host: string) => string[] | Promise<string[]>;
   // 策略检查点（T8 契约）：authorizeProbe 在成功时恰好调用它一次，
   // 拒绝时从不调用。真实 transport 位于 `probe`。
   readonly dial: (pinnedIp: string, host: string, port: number, path: string) => unknown;
+  // probe 适配器注入（真实 transport 执行三次因果 attempt 并组装 evidence bundle）
   readonly probe: (input: ProbeInput) => Promise<ProbeResult>;
+  // 拒绝路径写出脱敏 failure artifact（只含 reason code 与指纹，不含秘密）
   readonly writeFailureArtifact: (artifact: FailureArtifact) => void;
+  // 写出脱敏 NDJSON evidence 日志行（design §11.4）
   readonly writeEvidenceLog: (line: string) => void;
+  // evidence 包 ID 生成器（服务生成；注入以便测试控制）
   readonly generateEvidenceId: () => string;
+  // 审计事件 ID 生成器（与网关 access.log 关联）
   readonly generateAuditEventId: () => string;
+  // failure artifact ID 生成器
   readonly generateFailureId: () => string;
 }
 
 export interface RtspEvidenceService {
+  // 绑定 gen/ts 的 unary 方法：对单个 RTSP 目标执行弱口令复测（匿名 → 历史凭据 → 负向对照），返回脱敏证据包
   readonly retestRTSPWeakCredential: (
     request: RetestRTSPWeakCredentialRequest,
   ) => Promise<RetestRTSPWeakCredentialResponse>;

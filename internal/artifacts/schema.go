@@ -44,12 +44,12 @@ const (
 )
 
 type coreManifest struct {
-	SchemaVersion      string            `json:"schema_version"`
-	RunID              string            `json:"run_id"`
-	TaskID             string            `json:"task_id"`
-	NormalizedTaskHash string            `json:"normalized_task_hash"`
-	KnowledgeVersion   string            `json:"knowledge_version"`
-	Files              map[string]string `json:"files"`
+	SchemaVersion      string            `json:"schema_version"`       // manifest schema 版本（"reprobe.core-manifest.v1"）
+	RunID              string            `json:"run_id"`               // 关联 run id
+	TaskID             string            `json:"task_id"`              // 幂等键中的 task id
+	NormalizedTaskHash string            `json:"normalized_task_hash"` // 幂等键中的规范化 task 哈希
+	KnowledgeVersion   string            `json:"knowledge_version"`    // 幂等键中的知识包版本
+	Files              map[string]string `json:"files"`                // core artifact 名 → SHA-256 哈希映射（sha256:<hex>）
 }
 
 func (m coreManifest) valid(runID string) bool {
@@ -67,10 +67,10 @@ func (m coreManifest) valid(runID string) bool {
 }
 
 type probeCompleteMarker struct {
-	SchemaVersion      string `json:"schema_version"`
-	RunID              string `json:"run_id"`
-	CoreManifestSHA256 string `json:"core_manifest_sha256"`
-	Fingerprint        string `json:"fingerprint"`
+	SchemaVersion      string `json:"schema_version"`       // 标记 schema 版本（"reprobe.probe-complete.v1"）
+	RunID              string `json:"run_id"`               // 关联 run id
+	CoreManifestSHA256 string `json:"core_manifest_sha256"` // 密封时刻 core manifest 的 SHA-256 哈希
+	Fingerprint        string `json:"fingerprint"`          // run id 与 manifest 哈希上的 HMAC fingerprint
 }
 
 func (m probeCompleteMarker) valid(runID, manifestHash string, key Key) bool {
@@ -81,13 +81,13 @@ func (m probeCompleteMarker) valid(runID, manifestHash string, key Key) bool {
 }
 
 type completionMarker struct {
-	SchemaVersion        string `json:"schema_version"`
-	RunID                string `json:"run_id"`
-	CoreManifestSHA256   string `json:"core_manifest_sha256"`
-	FinalizedAt          string `json:"finalized_at"`
-	AdvisoryPresent      bool   `json:"advisory_present"`
-	ReportPresent        bool   `json:"report_present"`
-	AuditManifestPresent bool   `json:"audit_manifest_present"`
+	SchemaVersion        string `json:"schema_version"`         // 标记 schema 版本（"reprobe.completion.v1"）
+	RunID                string `json:"run_id"`                 // 关联 run id
+	CoreManifestSHA256   string `json:"core_manifest_sha256"`   // finalize 时刻 core manifest 的 SHA-256 哈希
+	FinalizedAt          string `json:"finalized_at"`           // finalize 时间戳
+	AdvisoryPresent      bool   `json:"advisory_present"`       // 磁盘上是否存在 advisory
+	ReportPresent        bool   `json:"report_present"`         // 磁盘上是否存在 report.md
+	AuditManifestPresent bool   `json:"audit_manifest_present"` // 磁盘上是否存在 audit manifest
 }
 
 func (m completionMarker) valid(runID, manifestHash, dir string) bool {
@@ -99,33 +99,33 @@ func (m completionMarker) valid(runID, manifestHash, dir string) bool {
 }
 
 type incompleteMarker struct {
-	SchemaVersion string `json:"schema_version"`
-	RunID         string `json:"run_id"`
-	MarkedAt      string `json:"marked_at"`
+	SchemaVersion string `json:"schema_version"` // 标记 schema 版本（"reprobe.incomplete.v1"）
+	RunID         string `json:"run_id"`         // 关联 run id
+	MarkedAt      string `json:"marked_at"`      // 标记时间戳
 }
 
 type tamperedMarker struct {
-	SchemaVersion string `json:"schema_version"`
-	RunID         string `json:"run_id"`
-	DetectedAt    string `json:"detected_at"`
-	Reason        string `json:"reason"`
+	SchemaVersion string `json:"schema_version"` // 标记 schema 版本（"reprobe.tampered.v1"）
+	RunID         string `json:"run_id"`         // 关联 run id
+	DetectedAt    string `json:"detected_at"`    // 检测时间戳
+	Reason        string `json:"reason"`         // 稳定的篡改 reason code（磁盘审计轨迹的一部分）
 }
 
 type forceRecord struct {
-	SchemaVersion   string `json:"schema_version"`
-	RunID           string `json:"run_id"`
-	SupersededRunID string `json:"superseded_run_id"`
-	Reason          string `json:"reason"`
-	ForcedAt        string `json:"forced_at"`
+	SchemaVersion   string `json:"schema_version"`    // force 记录 schema 版本（"reprobe.force.v1"）
+	RunID           string `json:"run_id"`            // 新 run id
+	SupersededRunID string `json:"superseded_run_id"` // 被取代的 run id（该 key 首建时为空）
+	Reason          string `json:"reason"`            // 强制新 run 的审计原因
+	ForcedAt        string `json:"forced_at"`         // 强制时间戳
 }
 
 type idempotencyIndex struct {
-	SchemaVersion      string   `json:"schema_version"`
-	TaskID             string   `json:"task_id"`
-	NormalizedTaskHash string   `json:"normalized_task_hash"`
-	KnowledgeVersion   string   `json:"knowledge_version"`
-	Runs               []string `json:"runs"`
-	CurrentRunID       string   `json:"current_run_id"`
+	SchemaVersion      string   `json:"schema_version"`       // index schema 版本（"reprobe.idempotency.v1"）
+	TaskID             string   `json:"task_id"`              // 幂等键中的 task id
+	NormalizedTaskHash string   `json:"normalized_task_hash"` // 幂等键中的规范化 task 哈希
+	KnowledgeVersion   string   `json:"knowledge_version"`    // 幂等键中的知识包版本
+	Runs               []string `json:"runs"`                 // 该 key 的全部 run id 历史（含被取代的）
+	CurrentRunID       string   `json:"current_run_id"`       // 当前活跃的 run id
 }
 
 func (i idempotencyIndex) valid() bool {
@@ -225,8 +225,8 @@ func (s *Store) checkDirEntries(dir string) error {
 // integrityError 携带 fail closed 类别与稳定的篡改 reason，使调用方能在
 // 返回之前持久化审计轨迹
 type integrityError struct {
-	kind   error
-	reason string
+	kind   error  // fail closed 类别（ErrIncomplete 或 ErrTampered）
+	reason string // 稳定的篡改 reason code
 }
 
 func (e *integrityError) Error() string {

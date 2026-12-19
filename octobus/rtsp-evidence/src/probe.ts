@@ -73,24 +73,40 @@ export const PROBE_MAX_ROUND_TRIPS = 6;
 export type ProbeOutcome = 'complete' | 'inconclusive';
 
 export interface ProbeInput {
+  // 探测目标：host 为 RTSP URI 语义的原始 host，connectHost 为授权阶段 pin 住的地址
   readonly target: DescribeTarget;
+  // 经策略批准、与目标绑定的历史凭据（仅用于 historical attempt）
   readonly credential: CredentialRecord;
+  // 单次 attempt 的 dial/读取往返超时（v1 固定 3000ms，service 侧已校验）
   readonly roundTripTimeoutMs: number;
+  // 整个 probe 的总预算（v1 固定 20000ms），硬 deadline
   readonly totalTimeoutMs: number;
+  // 复测 run 标识，回显进 evidence bundle（对应 proto run_id）
   readonly runId: string;
+  // 证据包唯一 ID（service 生成，随 bundle 封存）
   readonly evidenceId: string;
+  // 指纹密钥版本标识（非机密，进入 fingerprint 前缀）
   readonly fingerprintKeyId: string;
+  // HMAC-SHA-256 指纹密钥（运行时注入，绝不进入 bundle）
   readonly fingerprintKey: string;
+  // 目标 HMAC 指纹（授权阶段已计算），证据链引用目标时使用
   readonly targetFingerprint: string;
+  // 采集器版本（随 bundle 封存，对应 proto collector_version）
   readonly collectorVersion: string;
+  // 采集时间戳（对应 proto collected_at）；缺省取当前时间，注入以便测试固定时钟
   readonly collectedAt?: Timestamp;
+  // dial 注入（真实 transport 为 node:net）；测试用 spy socket 驱动
   readonly dial?: (connectHost: string, port: number) => Promise<SocketLike>;
+  // 单调时钟注入（默认 performance.now）
   readonly now?: () => number;
+  // User-Agent 注入；缺省使用 client 的 DEFAULT_USER_AGENT
   readonly userAgent?: string;
+  // 负向对照密码生成器注入：保证生成值永不等于历史密码
   readonly randomPassword?: (historicalPassword: string) => string;
 }
 
 export interface ProbeResult {
+  // 脱敏证据包（proto EvidenceBundle）：只含 outcome 枚举、HMAC 指纹、状态码、时延与错误类别
   readonly bundle: EvidenceBundle;
   /**
    * 供 evidence 日志使用的粗粒度 probe 级遥测，不是 verdict：
@@ -100,6 +116,7 @@ export interface ProbeResult {
    * timeout/connection/protocol/unsupported-auth 结束。
    */
   readonly outcome: ProbeOutcome;
+  // probe 从开始到结束的总耗时（整数毫秒，单调时钟）
   readonly elapsedMs: number;
 }
 
@@ -122,7 +139,9 @@ export function generateNegativePassword(historicalPassword: string): string {
 // ---------------------------------------------------------------------------
 
 interface AttemptStep {
+  // attempt 类别（anonymous → historical_credential → negative_control 的固定因果顺序）
   readonly kind: AttemptKind;
+  // 该组 attempt 的固定 ID（ev-anonymous / ev-historical / ev-negative）
   readonly id: string;
 }
 
@@ -230,12 +249,19 @@ function overallOutcome(attempts: readonly Attempt[]): ProbeOutcome {
 // ---------------------------------------------------------------------------
 
 interface AttemptFields {
+  // attempt 结果（对应 proto AttemptOutcome）
   readonly outcome: AttemptOutcome;
+  // RTSP 状态码（仅当收到响应时存在，如 401 / 200）
   readonly rtspStatus?: number;
+  // 目标要求的认证方案（仅当目标发出挑战时存在）
   readonly authScheme?: AuthScheme;
+  // 认证 realm 的 HMAC 指纹；三组 attempt 的 realm 指纹一致性是判定依据之一
   readonly realmFingerprint?: string;
+  // 仅当响应携带可评估的 SDP 时存在；200 但 SDP 缺失或无效时为 false（登录成功但流不可解析不算确认）
   readonly sdpValid?: boolean;
+  // 错误类别（脱敏分类，不携带原始错误文本）；ACCEPTED 与 REJECTED 时缺席
   readonly errorClass?: ErrorClass;
+  // 从拨号前到响应解析/失败的耗时（整数毫秒）；拨号从未开始时缺席（如总预算耗尽跳过的组）
   readonly latencyMs?: number;
 }
 

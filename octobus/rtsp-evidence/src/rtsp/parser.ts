@@ -12,12 +12,19 @@ export const MAX_BODY_BYTES = 256 * 1024; // SDP body 很小；对敌意的声�
 export const MAX_HEADER_COUNT = 128;
 
 export type RtspParseErrorCode =
+  // 状态行畸形
   | 'MALFORMED_STATUS_LINE'
+  // header 行畸形（名称 / 值 / Content-Length 非法）
   | 'MALFORMED_HEADER'
+  // WWW-Authenticate challenge 畸形
   | 'MALFORMED_CHALLENGE'
+  // header 区域超过上限（64 KiB，SAF-004 加固）
   | 'HEADER_TOO_LARGE'
+  // header 数量超过上限（128）
   | 'TOO_MANY_HEADERS'
+  // body 超过上限（256 KiB）
   | 'BODY_TOO_LARGE'
+  // 响应尚未完整时被消费
   | 'INCOMPLETE_RESPONSE';
 
 export class RtspParseError extends Error {
@@ -31,14 +38,20 @@ export class RtspParseError extends Error {
 }
 
 export interface RtspStatusLine {
+  // 协议版本（仅接受 RTSP/1.0）
   readonly version: 'RTSP/1.0';
+  // 三位状态码（如 401 / 200）
   readonly statusCode: number;
+  // reason phrase（可为空）
   readonly reasonPhrase: string;
 }
 
 export interface RtspResponse {
+  // 解析后的状态行
   readonly statusLine: RtspStatusLine;
+  // header 表（小写 key，同名字段保留多值）
   readonly headers: ReadonlyMap<string, readonly string[]>;
+  // 响应 body（按 Content-Length 截取；响应未声明 Content-Length 时为空）
   readonly body: Buffer;
 }
 
@@ -81,7 +94,9 @@ export function parseStatusLine(line: string): RtspStatusLine {
 // ---------------------------------------------------------------------------
 
 interface ParsedHeaderBlock {
+  // 解析后的 header 表（小写 key，多值按出现顺序）
   readonly headers: Map<string, string[]>;
+  // Content-Length 值；响应未声明时为 null
   readonly contentLength: number | null;
 }
 

@@ -30,7 +30,7 @@ func NewOctoBusRetestClient(baseURL, token string, inner *http.Client) (RetestCl
 }
 
 type gatewayRetestClient struct {
-	generated reprobev1connect.RTSPEvidenceServiceClient
+	generated reprobev1connect.RTSPEvidenceServiceClient // 代码生成的 Connect 服务客户端
 }
 
 func (g *gatewayRetestClient) Retest(ctx context.Context, req *v1.RetestRTSPWeakCredentialRequest) (*v1.RetestRTSPWeakCredentialResponse, error) {
@@ -42,8 +42,8 @@ func (g *gatewayRetestClient) Retest(ctx context.Context, req *v1.RetestRTSPWeak
 // 请求体中提取；无法提取 run id 的请求仍会携带 token，但没有按 run
 // 区分的 agent。
 type gatewayHTTPClient struct {
-	inner *http.Client
-	token string
+	inner *http.Client // 底层 HTTP 客户端（负责实际传输）
+	token string       // capability token（注入 Authorization 头）
 }
 
 func (g *gatewayHTTPClient) Do(req *http.Request) (*http.Response, error) {
