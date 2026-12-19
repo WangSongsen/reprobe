@@ -21,8 +21,8 @@ const (
 	maxRuleSetBytes = 256 << 10
 	maxJSONDepth    = 64
 
-	// unusableLatencyPath and unusableNetworkTTLPath are the telemetry paths the
-	// rules schema mandates in every unusable_fields list (minItems: 2).
+	// unusableLatencyPath 和 unusableNetworkTTLPath 是 rules schema 强制要求
+	// 每个 unusable_fields 列表都必须包含的遥测路径（minItems: 2）。
 	unusableLatencyPath    = "attempt.*.latency_ms"
 	unusableNetworkTTLPath = "network.ttl"
 )
@@ -34,7 +34,7 @@ var (
 	versionPattern    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 )
 
-// RuleSet is an immutable, validated executable knowledge snapshot.
+// RuleSet 是一份不可变、已校验且可执行的知识快照。
 type RuleSet struct {
 	schemaVersion    string
 	knowledgeVersion string
@@ -178,12 +178,12 @@ func values(items ...string) map[string]bool {
 	return result
 }
 
-// KnowledgeVersion returns the version declared by the rule pack. The
-// idempotency key binds runs to it (design §11.3).
+// KnowledgeVersion 返回规则包声明的版本。idempotency key 将
+// run 绑定到该版本（设计 §11.3）。
 func (r *RuleSet) KnowledgeVersion() string { return r.knowledgeVersion }
 
-// RuleMeta is the documented, interview-ready metadata attached to one rule
-// (DK-003: known false positives, false negatives and bypass notes).
+// RuleMeta 是附加到单条规则上的、已文档化且可直接用于访谈的元数据
+// （DK-003：已知误报、已知漏报与绕过说明）。
 type RuleMeta struct {
 	ID                  string
 	Scope               []string
@@ -193,7 +193,7 @@ type RuleMeta struct {
 	UnusableFields      []string
 }
 
-// RuleMeta returns the metadata for a rule id, and whether the rule exists.
+// RuleMeta 返回指定规则 id 的元数据，以及该规则是否存在。
 func (r *RuleSet) RuleMeta(id string) (RuleMeta, bool) {
 	for _, item := range r.rules {
 		if item.id == id {
@@ -214,7 +214,7 @@ func (r *RuleSet) RuleMeta(id string) (RuleMeta, bool) {
 	return RuleMeta{}, false
 }
 
-// LoadRuleSet validates and compiles a versioned JSON knowledge pack.
+// LoadRuleSet 校验并编译一个带版本的 JSON 知识包。
 func LoadRuleSet(raw []byte) (*RuleSet, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("%w: empty input", errInvalidRuleSet)

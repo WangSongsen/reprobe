@@ -9,9 +9,8 @@ import (
 	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
-// Core returns the three canonical core artifacts. Reading is only allowed
-// after the probe-complete marker verifies: pre-probe bytes must never leave
-// the store (design §11.3).
+// Core 返回三个规范 core artifact。只有在 probe-complete 标记校验通过后
+// 才允许读取：probe 之前的字节绝不能离开 store（design §11.3）
 func (s *Store) Core(runID string) (task, evidence, result []byte, err error) {
 	if !domain.ValidIdentifier(runID) {
 		return nil, nil, nil, fmt.Errorf("%w: invalid run id", ErrInvalidInput)
@@ -22,8 +21,8 @@ func (s *Store) Core(runID string) (task, evidence, result []byte, err error) {
 		return nil, nil, nil, err
 	}
 	dir := s.runDir(runID)
-	// A fixed-order slice, not a map: the reads always run in the canonical
-	// task → evidence → result order and no iteration is randomized.
+	// 用固定顺序的 slice 而非 map：读取始终按 task → evidence → result 的
+	// 规范顺序执行，遍历不会随机化
 	for _, entry := range []struct {
 		name string
 		dst  *[]byte
@@ -41,12 +40,10 @@ func (s *Store) Core(runID string) (task, evidence, result []byte, err error) {
 	return task, evidence, result, nil
 }
 
-// TaskID returns the task id recorded in the run's core manifest. The
-// manifest only becomes trustworthy once the run verifies (Store.Verify
-// recomputes the core and checks the marker HMAC), so callers must verify
-// first and must treat a mismatch against their own expectation as an
-// integrity violation — exactly how the dispatcher cross-checks the probe
-// lease owner against the run.
+// TaskID 返回 run 的 core manifest 中记录的 task id。manifest 只有在 run
+// 校验通过后才可信（Store.Verify 重算 core 并检查标记 HMAC），因此调用方
+// 必须先校验，并把与自身预期不一致视为完整性违规——这正是 dispatcher
+// 把 probe lease 持有者与 run 交叉核对的方式。
 func (s *Store) TaskID(runID string) (string, error) {
 	if !domain.ValidIdentifier(runID) {
 		return "", fmt.Errorf("%w: invalid run id", ErrInvalidInput)
@@ -60,8 +57,8 @@ func (s *Store) TaskID(runID string) (string, error) {
 	return manifest.TaskID, nil
 }
 
-// Advisory returns the staged advisory bytes, or (nil, nil) when no advisory
-// was staged. Any other stat error fails closed.
+// Advisory 返回已暂存的 advisory 字节；未暂存 advisory 时返回 (nil, nil)。
+// 任何其他 stat 错误都 fail closed。
 func (s *Store) Advisory(runID string) ([]byte, error) {
 	if !domain.ValidIdentifier(runID) {
 		return nil, fmt.Errorf("%w: invalid run id", ErrInvalidInput)

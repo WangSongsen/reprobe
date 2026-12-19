@@ -1,7 +1,6 @@
-// Package report assembles the human and machine readable outputs from the
-// deterministic core. Reports carry verdict, reason, rule metadata and
-// evidence references only: target addresses, credential references and raw
-// customer material never appear (design §8.2).
+// Package report 从确定性 core 组装人可读与机器可读的输出。
+// report 只携带 verdict、原因、规则元数据与 evidence 引用：目标地址、
+// 凭据引用和原始客户资料绝不出现（设计 §8.2）。
 package report
 
 import (
@@ -16,20 +15,19 @@ import (
 	"github.com/WangSongsen/reprobe/internal/evaluator"
 )
 
-// SchemaVersion marks the report artifact contract.
+// SchemaVersion 标记 report artifact 的契约。
 const SchemaVersion = "reprobe.report.v1"
 
-// Advisory is the non-authoritative model output, redacted and validated
-// upstream. It may be nil: the deterministic result stands alone.
-// NonAuthoritative is always true in a serialized report (design §5.4):
-// consumers must never mistake the advisory for the deterministic section.
+// Advisory 是上游已脱敏并校验的非权威模型输出。它可以为 nil：
+// 确定性结果可独立成立。在序列化后的 report 中，NonAuthoritative
+// 恒为 true（设计 §5.4）：消费者绝不能把 advisory 误认为确定性部分。
 type Advisory struct {
 	NonAuthoritative bool     `json:"non_authoritative"`
 	Summary          string   `json:"summary"`
 	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
 }
 
-// Report is the assembled, redacted finding for one run.
+// Report 是单个 run 的已组装、已脱敏的发现。
 type Report struct {
 	SchemaVersion     string     `json:"schema_version"`
 	RunID             string     `json:"run_id"`
@@ -67,9 +65,8 @@ type ruleNote struct {
 	BypassNotes         []string `json:"bypass_notes,omitempty"`
 }
 
-// Build validates the cross-artifact references and assembles the report.
-// The advisory, when present, is carried verbatim but never folded into the
-// deterministic section.
+// Build 校验跨 artifact 引用并组装 report。advisory 存在时原样携带，
+// 但绝不并入确定性部分。
 func Build(task domain.RetestTask, bundle domain.EvidenceBundle, result domain.RetestResult, rules *evaluator.RuleSet, advisory *Advisory, assetAlias, evaluatorVersion string) (Report, error) {
 	if rules == nil {
 		return Report{}, fmt.Errorf("report: missing rule set")
@@ -89,8 +86,8 @@ func Build(task domain.RetestTask, bundle domain.EvidenceBundle, result domain.R
 				return Report{}, fmt.Errorf("report: advisory references unknown evidence %q", ref)
 			}
 		}
-		// The marker is forced here, not trusted from the caller: every
-		// serialized advisory must carry non_authoritative=true (design §5.4).
+		// 该标记在此处强制设置，而非信任调用方：每个序列化后的
+		// advisory 都必须携带 non_authoritative=true（设计 §5.4）。
 		marked := *advisory
 		marked.NonAuthoritative = true
 		advisory = &marked
@@ -109,9 +106,8 @@ func Build(task domain.RetestTask, bundle domain.EvidenceBundle, result domain.R
 			BypassNotes:         meta.BypassNotes,
 		})
 	}
-	// Deterministic ordering is part of the byte-stable report contract:
-	// rule notes are always emitted sorted by rule id, regardless of the
-	// order the evaluator recorded them in.
+	// 确定性排序是字节稳定 report 契约的一部分：无论 evaluator
+	// 记录的顺序如何，规则说明始终按规则 id 排序输出。
 	SortRuleNotes(notes)
 	var attempts []attempt
 	for _, a := range bundle.Attempts {
@@ -145,13 +141,13 @@ func Build(task domain.RetestTask, bundle domain.EvidenceBundle, result domain.R
 	}, nil
 }
 
-// JSON serializes the machine readable report.
+// JSON 序列化机器可读的 report。
 func (r Report) JSON() ([]byte, error) {
 	return json.MarshalIndent(r, "", "  ")
 }
 
-// Markdown renders the human readable report. The advisory section is
-// visually separated and explicitly marked non-authoritative (design §5.4).
+// Markdown 渲染人可读的 report。advisory 部分在视觉上单独分隔，
+// 并明确标记为非权威（设计 §5.4）。
 func (r Report) Markdown() []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "# RTSP 弱口令复测报告\n\n")
@@ -202,7 +198,7 @@ func (r Report) Markdown() []byte {
 	return b.Bytes()
 }
 
-// limitations states what each verdict does and does not prove.
+// limitations 说明每个 verdict 能证明什么、不能证明什么。
 func limitations(verdict domain.Verdict) []string {
 	base := []string{"本结论仅针对本次运行所引用的证据与该历史发现，不代表目标设备的整体安全状态。"}
 	switch verdict {
@@ -238,7 +234,7 @@ func orDash(s string) string {
 	return s
 }
 
-// SortRuleNotes keeps deterministic ordering for byte-stable reports.
+// SortRuleNotes 保持确定性排序，以保证 report 字节稳定。
 func SortRuleNotes(notes []ruleNote) {
 	sort.Slice(notes, func(i, j int) bool { return notes[i].RuleID < notes[j].RuleID })
 }

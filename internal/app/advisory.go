@@ -11,26 +11,24 @@ import (
 	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
-// Advisory schema constants (design §5.4): the model output may reference
-// evidence and add free text, and nothing else.
+// Advisory schema 常量（设计 §5.4）：模型输出只能引用 evidence
+// 并附加自由文本，除此之外别无其他。
 const (
 	advisorySchemaVersion = "reprobe.advisory.v1"
 	maxAdvisoryBytes      = 64 << 10
 	maxSummaryRunes       = 8192
 )
 
-// advisoryInput is the strict wire contract for the LLM output. Unknown
-// fields — verdict, reason_code, run ids, targets, anything — are rejected
-// by the strict decoder.
+// advisoryInput 是 LLM 输出的严格线上契约。未知字段——verdict、
+// reason_code、run id、目标等任何内容——都会被严格解码器拒绝。
 type advisoryInput struct {
 	SchemaVersion string   `json:"schema_version"`
 	EvidenceRefs  []string `json:"evidence_refs,omitempty"`
 	Summary       string   `json:"summary"`
 }
 
-// RunAdvisorySubmit validates the model output against the advisory contract
-// and stages it for the run. Deterministic fields are unreachable by
-// construction: they are not part of the schema.
+// RunAdvisorySubmit 按 advisory 契约校验模型输出，并为该 run 暂存它。
+// 确定性字段在构造上即不可达：它们不属于 schema。
 func RunAdvisorySubmit(env Env, runID string, raw []byte) error {
 	if !domain.ValidIdentifier(runID) {
 		return fmt.Errorf("invalid run id %q", runID)
@@ -103,7 +101,7 @@ func RunAdvisorySubmit(env Env, runID string, raw []byte) error {
 	return run.StageAdvisory(raw)
 }
 
-// ensureEOF rejects trailing garbage after the first JSON value.
+// ensureEOF 拒绝第一个 JSON 值之后的尾随垃圾数据。
 func ensureEOF(dec *json.Decoder) error {
 	if dec.More() {
 		return fmt.Errorf("trailing data")

@@ -29,9 +29,9 @@ type RetestResult struct {
 	EvaluatedAt        string   `json:"evaluated_at"`
 }
 
-// Result is the deterministic knowledge decision before task metadata and
-// artifact timestamps are bound into a RetestResult by the application layer.
-// It intentionally contains no Prompt or advisory fields.
+// Result 是在应用层把 task 元数据和 artifact 时间戳绑定进
+// RetestResult 之前的确定性知识决策。它有意不包含任何 Prompt
+// 或 advisory 字段。
 type Result struct {
 	Verdict          Verdict  `json:"verdict"`
 	ReasonCode       string   `json:"reason_code"`
@@ -53,8 +53,8 @@ func ParseRetestResult(raw []byte) (RetestResult, error) {
 	return result, nil
 }
 
-// ValidateRetestResult checks the artifact contract. Only the evaluator
-// decides which rule, reason code and verdict follow from the observations.
+// ValidateRetestResult 检查 artifact 契约。只有评估器决定从观察结果
+// 推导出哪条规则、哪个 reason code 和 verdict。
 func ValidateRetestResult(r RetestResult) error {
 	switch r.Verdict {
 	case Confirmed, Fixed, Unauthorized, Inconclusive:
@@ -83,7 +83,7 @@ func uniqueIDs(ids []string) bool {
 	return len(ids) != 0
 }
 
-// ValidateResultBinding checks references across the three local artifacts.
+// ValidateResultBinding 检查三个本地 artifact 之间的引用关系。
 func ValidateResultBinding(r RetestResult, task RetestTask, b EvidenceBundle) error {
 	_, hash, err := NormalizeTask(task)
 	if err != nil || ValidateRetestResult(r) != nil || ValidateEvidenceBundle(b, r.RunID) != nil ||

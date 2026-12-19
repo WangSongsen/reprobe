@@ -15,29 +15,27 @@ import (
 	"github.com/WangSongsen/reprobe/internal/evaluator"
 )
 
-// RetestClient is the capability seam: the real Connect client is wired in
-// the OctoBus integration task, tests inject fakes. The CLI never speaks to
-// the target network directly.
+// RetestClient 是 capability 接缝：真实的 Connect 客户端在 OctoBus
+// 集成 task 中接线，测试注入 fake。CLI 绝不直接与目标网络通信。
 type RetestClient interface {
 	Retest(ctx context.Context, req *v1.RetestRTSPWeakCredentialRequest) (*v1.RetestRTSPWeakCredentialResponse, error)
 }
 
-// Probe budgets are fixed by SAF-004; the service policy owns the values.
+// Probe budget 由 SAF-004 固定；数值由服务策略定义。
 const (
 	attemptTimeoutMs = 3000
 	totalTimeoutMs   = 20000
 )
 
-// ValidHandle reports whether the dispatcher-issued opaque handle is
-// syntactically safe to resolve under the fixed task roots.
+// ValidHandle 报告 dispatcher 签发的不透明 handle 在语法上是否可以
+// 在固定的 task 根目录下安全解析。
 func ValidHandle(handle string) bool {
 	return domain.ValidIdentifier(handle)
 }
 
-// RunRetest executes the controlled probe for one claimed task: validate the
-// handle, resolve the idempotency key, call OctoBus, evaluate the evidence
-// deterministically, seal the core and release the lease. Pre-probe failures
-// archive the task and write a redacted failure artifact.
+// RunRetest 为一个已 claim 的 task 执行受控 probe：校验 handle，
+// 解析 idempotency key，调用 OctoBus，确定性评估 evidence，封存 core
+// 并释放 lease。pre-probe 失败会将 task 归档并写入脱敏后的失败 artifact。
 func RunRetest(ctx context.Context, env Env, client RetestClient, handle, alias string) error {
 	if !ValidHandle(handle) {
 		return fmt.Errorf("invalid task handle %q", handle)
@@ -89,8 +87,8 @@ func RunRetest(ctx context.Context, env Env, client RetestClient, handle, alias 
 		return err
 	}
 	fail := func(class string) error {
-		// Every path out carries the classified failure: a cleanup error must
-		// never obscure the redacted class the failure artifact recorded.
+		// 每条退出路径都携带已分类的失败：清理错误绝不能掩盖失败
+		// artifact 所记录的脱敏类别。
 		_, werr := env.WriteFailureArtifact(task.TaskID, run.ID(), class, time.Now().UTC().Format(time.RFC3339Nano))
 		if werr != nil {
 			return fmt.Errorf("probe failed (%s): write failure artifact: %w", class, werr)
@@ -160,8 +158,8 @@ func RunRetest(ctx context.Context, env Env, client RetestClient, handle, alias 
 	return d.ReleaseLease()
 }
 
-// classifyRPCError maps Connect codes to redacted failure classes without
-// ever surfacing the error text (it may carry target data).
+// classifyRPCError 将 Connect 错误码映射为脱敏后的失败类别，
+// 绝不暴露错误文本（错误文本可能携带目标数据）。
 func classifyRPCError(err error) string {
 	switch connect.CodeOf(err) {
 	case connect.CodePermissionDenied:

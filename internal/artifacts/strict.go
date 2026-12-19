@@ -8,19 +8,17 @@ import (
 	"unicode/utf8"
 )
 
-// Integrity-sensitive JSON is decoded strictly: unknown fields, duplicate
-// keys, trailing data and non-string object keys are all rejected, so a
-// modified marker or manifest can never pass by adding or shadowing members.
+// 完整性敏感的 JSON 一律严格解码：未知字段、重复 key、尾随数据与非字符串
+// 对象 key 全部被拒绝，因此被修改过的 marker 或 manifest 无法通过新增或
+// 遮蔽成员来蒙混过关。
 //
-// Contract: DecodeStrict only enforces shape. It reports no error for a
-// top-level JSON null (which decodes into a zero struct), so callers must
-// always validate business invariants afterwards — every production call
-// site pairs it with a valid() check before trusting the result.
+// 契约：DecodeStrict 只强制形状。顶层 JSON null（解码为零值 struct）
+// 不会报错，因此调用方必须随后校验业务不变量——每个生产调用点都在信任
+// 结果之前配套一次 valid() 检查。
 var errMalformedJSON = errors.New("malformed json")
 
-// DecodeStrict is the exported entry point of the strict decoder, so callers
-// outside the artifacts package (e.g. the dispatcher's probe lease) share
-// the same contract instead of maintaining a second parser.
+// DecodeStrict 是严格解码器的导出入口，使 artifacts 包之外的调用方
+// （如 dispatcher 的 probe lease）共享同一契约，而不是维护第二个解析器。
 func DecodeStrict(raw []byte, dst any) error {
 	return decodeStrict(raw, dst)
 }

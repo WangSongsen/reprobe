@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 )
 
-// tmpPrefix marks in-flight writes. Files with this prefix are never treated
-// as unknown content: a crash before rename leaves only ignored temp files.
+// tmpPrefix 标记进行中的写入。带此前缀的文件从不被视为未知内容：
+// rename 之前崩溃只会留下被忽略的临时文件。
 const tmpPrefix = ".tmp-"
 
-// atomicWrite persists data durably via a same-directory temp file, fsync and
-// an atomic rename. Readers can never observe a torn file.
+// atomicWrite 通过同目录临时文件、fsync 和原子 rename 持久化数据。
+// 读取方永远不会观察到撕裂的文件。
 func atomicWrite(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := writeTemp(dir, data)
@@ -27,11 +27,10 @@ func atomicWrite(path string, data []byte) error {
 	return syncDir(dir)
 }
 
-// writeTemp durably stages data in a fresh same-directory temp file: O_EXCL
-// create, full write, fsync and close. On any failure the temp file is
-// removed. The caller owns the publish step (Rename or Link) plus the
-// directory fsync; that step is where atomicWrite and writeIndexExclusive
-// diverge, so it stays out of this helper.
+// writeTemp 在新的同目录临时文件中持久暂存数据：O_EXCL 创建、完整写入、
+// fsync 和 close。任何失败都会移除临时文件。发布步骤（Rename 或 Link）
+// 及目录 fsync 归调用方负责；那是 atomicWrite 与 writeIndexExclusive
+// 的分歧点，因此留在本辅助函数之外。
 func writeTemp(dir string, data []byte) (tmpPath string, err error) {
 	suffix, err := tmpSuffix()
 	if err != nil {
@@ -59,7 +58,7 @@ func writeTemp(dir string, data []byte) (tmpPath string, err error) {
 	return tmp, nil
 }
 
-// syncDir flushes the directory entry itself so the rename survives a crash.
+// syncDir 刷写目录项本身，使 rename 在崩溃后仍然生效。
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {

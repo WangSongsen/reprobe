@@ -1,30 +1,30 @@
 // ---------------------------------------------------------------------------
-// Three-attempt causal probe + EvidenceBundle assembly
+// 三次 attempt 的因果 probe + EvidenceBundle 组装
 //
-// The probe runs the design's causal sequence against a policy-approved
-// target: an anonymous DESCRIBE, then the historical credential, then a
-// negative control (same username, cryptographically random password that
-// never equals the historical one). Each group runs at most once; the
-// sequence stops as soon as an attempt reaches a terminal outcome
-// (anonymous success stops immediately; see the Go domain validator in
-// internal/domain/evidence.go, which this bundle must satisfy):
+// probe 对通过策略批准的目标执行设计的因果序列：
+// 先匿名 DESCRIBE，再用历史 credential，
+// 最后是 negative control（相同 username、
+// 密码学随机且永不等于历史密码的 password）。
+// 每组至多执行一次；一旦某次 attempt 到达终止 outcome，
+// 序列立即停止（匿名成功立即停止；
+// 参见 Go 领域校验器 internal/domain/evidence.go，
+// 本 bundle 必须满足其约束）：
 //
-//   - anonymous:    anything but `rejected` ends the sequence;
-//   - historical:   only `rejected` and `accepted` may be followed;
-//   - negative:     always the last attempt.
+//   - anonymous：除 `rejected` 之外的任何结果都终止序列；
+//   - historical：只有 `rejected` 和 `accepted` 之后可以继续；
+//   - negative：永远是最后一次 attempt。
 //
-// Budgets are layered (design §9): every attempt's connect and reads are
-// bounded by roundTripTimeoutMs (injected into the client), and the whole
-// method is hard-bounded by totalTimeoutMs. When the total deadline expires
-// before a group can start, that group is recorded with
-// outcome=timeout / error_class=total_budget_exhausted and an absent
-// latency (dialing never started) — the probe returns this result instead
-// of throwing, so the caller can safely fall into `inconclusive` semantics.
+// Budget 是分层的（design §9）：每次 attempt 的 connect 与读取都受
+// roundTripTimeoutMs 约束（注入 client），整个方法受 totalTimeoutMs 硬
+// 约束。当总 deadline 在某个组开始前就已耗尽时，该组记为
+// outcome=timeout / error_class=total_budget_exhausted 且 latency 缺席
+// （从未开始 dial）—— probe 返回该结果而不是抛出异常，使调用方可以
+// 安全地落入 `inconclusive` 语义。
 //
-// Redaction invariants: the bundle and every derived artifact contain no
-// credential values, no Authorization headers and no raw target addresses —
-// only outcome enums, challenge digests (HMAC realm fingerprints), status
-// codes, latencies, error classes and HMAC fingerprints (design §5.2).
+// 脱敏不变量：bundle 及其所有派生 artifact 不含任何 credential 值、
+// 不含任何 Authorization header、不含原始目标地址 —— 只包含 outcome
+// 枚举、challenge digest（HMAC realm fingerprint）、状态码、latency、
+// error class 与 HMAC fingerprint（design §5.2）。
 // ---------------------------------------------------------------------------
 
 import { createHmac, randomBytes } from 'node:crypto';
@@ -59,8 +59,8 @@ import {
 import type { CredentialRecord } from './policy.js';
 
 // ---------------------------------------------------------------------------
-// Fixed v1 probe spec (design §6.2; the Go domain validator requires exactly
-// these values in every bundle)
+// 固定的 v1 probe 规格（design §6.2；Go 领域校验器要求每个 bundle 中
+// 恰好是这些值）
 // ---------------------------------------------------------------------------
 
 export const EVIDENCE_SCHEMA_VERSION = 'reprobe.evidence.v1';
@@ -93,18 +93,18 @@ export interface ProbeInput {
 export interface ProbeResult {
   readonly bundle: EvidenceBundle;
   /**
-   * Coarse probe-level telemetry for the evidence log, not a verdict:
-   * 'complete' means the causal sequence ran to its natural stop and every
-   * recorded attempt has a definitive outcome (accepted/rejected);
-   * 'inconclusive' means the sequence was truncated by the total budget or
-   * some attempt ended in timeout/connection/protocol/unsupported-auth.
+   * 供 evidence 日志使用的粗粒度 probe 级遥测，不是 verdict：
+   * 'complete' 表示因果序列运行到自然停止点，且每条已记录的 attempt
+   * 都有确定的 outcome（accepted/rejected）；
+   * 'inconclusive' 表示序列被 total budget 截断，或某次 attempt 以
+   * timeout/connection/protocol/unsupported-auth 结束。
    */
   readonly outcome: ProbeOutcome;
   readonly elapsedMs: number;
 }
 
 // ---------------------------------------------------------------------------
-// Negative-control password generation
+// negative control password 生成
 // ---------------------------------------------------------------------------
 
 export function generateNegativePassword(historicalPassword: string): string {
@@ -112,13 +112,13 @@ export function generateNegativePassword(historicalPassword: string): string {
     const candidate = randomBytes(18).toString('base64url');
     if (candidate !== historicalPassword) return candidate;
   }
-  // A 144-bit candidate colliding with the historical password three times
-  // means a broken RNG; fail to a value that still cannot equal the input.
+  // 144 位的候选值连续三次与历史密码相同意味着 RNG 损坏；
+  // 退化为一个仍不可能等于输入的值。
   return `${randomBytes(18).toString('base64url')}!`;
 }
 
 // ---------------------------------------------------------------------------
-// Entry point
+// 入口
 // ---------------------------------------------------------------------------
 
 interface AttemptStep {
@@ -141,8 +141,8 @@ export async function runProbe(input: ProbeInput): Promise<ProbeResult> {
   for (const step of STEPS) {
     const remaining = deadline - now();
     if (remaining <= 0) {
-      // Hard truncation (design §9): the group could not start before the
-      // total deadline. Dialing never started, so latency stays absent.
+      // 硬截断（design §9）：该组未能在 total deadline 之前开始。
+      // 从未开始 dial，因此 latency 保持缺席。
       attempts.push(
         create(AttemptSchema, {
           id: step.id,
@@ -158,7 +158,7 @@ export async function runProbe(input: ProbeInput): Promise<ProbeResult> {
     if (step.kind === AttemptKind.HISTORICAL_CREDENTIAL) {
       credential = { username: input.credential.username, password: input.credential.password };
     } else if (step.kind === AttemptKind.NEGATIVE_CONTROL) {
-      // Generated lazily: an early stop must not even mint a control secret.
+      // 惰性生成：提前停止时绝不能凭空产生一个 control 秘密值。
       const randomPassword = input.randomPassword ?? generateNegativePassword;
       credential = {
         username: input.credential.username,
@@ -226,7 +226,7 @@ function overallOutcome(attempts: readonly Attempt[]): ProbeOutcome {
 }
 
 // ---------------------------------------------------------------------------
-// Client outcome -> attempt field classification (design §6.2 field contract)
+// client outcome -> attempt 字段归类（design §6.2 字段契约）
 // ---------------------------------------------------------------------------
 
 interface AttemptFields {
@@ -268,8 +268,8 @@ function classifyDescribe(
     if (describe.kind === 'error') return classifyError(describe);
     return classifyResponse(describe, kind, key, keyId);
   } catch {
-    // A hostile or broken challenge must never escape the probe as an
-    // exception; every classification surprise is a protocol error.
+    // 恶意或损坏的 challenge 绝不能以异常形式逃出 probe；
+    // 任何归类意外都是 protocol 错误。
     return {
       outcome: AttemptOutcome.PROTOCOL_ERROR,
       errorClass: ErrorClass.MALFORMED_RTSP,
@@ -324,8 +324,8 @@ function classifyResponse(
       };
     }
     if (decision.kind === 'conflict') {
-      // Conflicting challenges: record the first parseable realm so the
-      // evaluator can still compare fingerprints across attempts.
+      // 冲突的 challenge：记录第一个可解析的 realm，使 evaluator
+      // 仍能跨 attempt 比较 fingerprint。
       const realm = firstDigestRealm(wwwAuthenticate);
       if (realm !== undefined) {
         return {
@@ -344,7 +344,7 @@ function classifyResponse(
         latencyMs,
       };
     }
-    // 'none': a 401 without any challenge.
+    // 'none'：一个不带任何 challenge 的 401。
     return {
       outcome: AttemptOutcome.PROTOCOL_ERROR,
       errorClass: ErrorClass.MALFORMED_RTSP,
@@ -362,10 +362,10 @@ function classifyResponse(
   };
 }
 
-// Records the Digest auth context for non-anonymous attempts that consumed a
-// challenge and resent with Authorization. The final response itself carries
-// no challenge (it is a 200 or a non-401 status), so the realm comes from the
-// challenge the client consumed on this attempt.
+// 记录消耗了 challenge 并携带 Authorization 重发的非匿名 attempt 的
+// Digest auth 上下文。最终响应本身不带 challenge
+// （是 200 或非 401 状态），因此 realm 取自 client 在本次 attempt 中
+// 消耗的 challenge。
 function digestAuthFields(
   describe: Extract<DescribeOutcome, { kind: 'response' }>,
   kind: AttemptKind,
@@ -387,8 +387,8 @@ function classifyError(describe: Extract<DescribeOutcome, { kind: 'error' }>): A
     case 'deadline_exceeded':
       return { outcome: AttemptOutcome.TIMEOUT, errorClass: ErrorClass.DEADLINE_EXCEEDED, latencyMs };
     case 'dns_failure':
-      // Dialing never started: latency must be explicitly absent, never 0
-      // (design §6.2).
+      // 从未开始 dial：latency 必须显式缺席，绝不能是 0
+      // （design §6.2）。
       return { outcome: AttemptOutcome.CONNECTION_ERROR, errorClass: ErrorClass.DNS_FAILURE };
     case 'connection_refused':
       return {
@@ -422,7 +422,7 @@ function firstDigestRealm(values: readonly string[]): string | undefined {
       try {
         return parseDigestChallenge(entry.params).realm;
       } catch {
-        // A later digest entry may still parse.
+        // 后续的 digest 条目仍可能解析成功。
       }
     }
   } catch {

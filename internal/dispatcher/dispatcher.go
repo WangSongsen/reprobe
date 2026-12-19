@@ -1,12 +1,12 @@
-// Package dispatcher implements design §11.2: the deterministic, model-free
-// scheduler cell that picks work before any LLM is involved. It owns the task
-// state directories (inbox/processing/done/failed), the single active-probe
-// lease, and the mapping from task to run state.
+// Package dispatcher 实现设计 §11.2：一个确定性的、
+// 无模型的 scheduler cell，在任何 LLM 介入之前挑选工作。
+// 它拥有 task 状态目录 (inbox/processing/done/failed)、
+// 唯一的 active-probe lease，以及从 task 到 run 状态的
+// 映射。
 //
-// Trust model: the dispatcher never resolves credentials, never contacts the
-// target network and never calls a model provider. Every decision it emits is
-// derivable from files on disk; the JSON payload therefore never carries
-// target addresses or credential references.
+// 信任模型：dispatcher 永不解析凭据、永不接触目标网络、
+// 永不调用模型供应商。它发出的每个 decision 都可由磁盘上的
+// 文件推导；因此 JSON 载荷从不携带目标地址或凭据引用。
 package dispatcher
 
 import (
@@ -24,33 +24,33 @@ import (
 	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
-// Action is the deterministic instruction a scheduler cell hands downstream.
+// Action 是 scheduler cell 向下游传递的确定性指令。
 type Action string
 
 const (
-	// ActionNoop means there is nothing to run and no model may be invoked.
+	// ActionNoop 表示没有可运行的内容，且不允许调用任何模型。
 	ActionNoop Action = "noop"
-	// ActionRunAgent means a fresh probe is required: start the Agent.
+	// ActionRunAgent 表示需要一次新的 probe：启动 Agent。
 	ActionRunAgent Action = "run_agent"
-	// ActionResumeAdvisory means the probe is complete and the model must
-	// produce or repair the advisory for the existing run.
+	// ActionResumeAdvisory 表示 probe 已完成，模型必须为现有 run
+	// 生成或修复 advisory。
 	ActionResumeAdvisory Action = "resume_advisory"
-	// ActionFinalizeWithoutModel means finalize may proceed without any
-	// model call (a valid advisory is already staged).
+	// ActionFinalizeWithoutModel 表示 finalize 可以在没有任何模型调用
+	// 的情况下进行（一份有效的 advisory 已就位）。
 	ActionFinalizeWithoutModel Action = "finalize_without_model"
-	// ActionArchiveDone means a completed task was moved to done; no model
-	// call is needed but the run is reusable.
+	// ActionArchiveDone 表示一个已完成的 task 被移入 done；无需模型调用，
+	// 但该 run 可复用。
 	ActionArchiveDone Action = "archive_done"
-	// ActionBusy means the single active-probe lease is held (or stuck in a
-	// window that requires manual recovery) and nothing may be claimed.
+	// ActionBusy 表示唯一的 active-probe lease 被持有（或卡在需要人工恢复的
+	// 窗口期），且不允许 claim 任何内容。
 	ActionBusy Action = "busy"
-	// ActionFailed means an integrity or policy violation was observed and
-	// no automatic path may proceed (fail closed).
+	// ActionFailed 表示观察到完整性或策略违规，任何自动路径都不得继续
+	// （fail closed）。
 	ActionFailed Action = "failed"
 )
 
-// Decision is the scheduler cell output. It intentionally contains no target
-// data: only opaque task handles, run ids and machine-checkable codes.
+// Decision 是 scheduler cell 的输出。它有意不包含任何目标数据：
+// 只有不透明的 task handle、run id 和机器可校验的 code。
 type Decision struct {
 	Action     Action `json:"action"`
 	TaskHandle string `json:"task_handle,omitempty"`
@@ -59,7 +59,7 @@ type Decision struct {
 	ErrorClass string `json:"error_class,omitempty"`
 }
 
-// Reason codes for decisions that need one.
+// 需要 reason code 的 decision 所用的 reason code。
 const (
 	reasonNoWork             = "no_work"
 	reasonProbeInFlight      = "probe_in_flight"
@@ -69,7 +69,7 @@ const (
 	reasonRunTampered        = "run_tampered"
 )
 
-// Error classes surfaced to operators, never raw content.
+// 展示给运维的 error class，绝不暴露原始内容。
 const (
 	errClassLeaseOwnerless = "lease_ownerless"
 	errClassLeaseIntegrity = "lease_integrity"
@@ -77,21 +77,21 @@ const (
 	errClassTaskInvalid    = "invalid_task"
 )
 
-// Config wires the dispatcher to the on-disk locations it manages.
+// Config 将 dispatcher 连接到它管理的磁盘位置。
 type Config struct {
-	TasksDir         string // contains inbox/, processing/, done/, failed/
-	StateDir         string // contains probe-lease.json and lease-events.ndjson
+	TasksDir         string // 包含 inbox/、processing/、done/、failed/
+	StateDir         string // 包含 probe-lease.json 和 lease-events.ndjson
 	Store            *artifacts.Store
 	KnowledgeVersion string
 }
 
-// Dispatcher is a deterministic scheduler cell. It is safe for concurrent
-// use: the filesystem lease linearizes competing claims.
+// Dispatcher 是一个确定性的 scheduler cell。它可安全并发使用：
+// 文件系统 lease 将竞争性的 claim 线性化。
 type Dispatcher struct {
 	cfg Config
 }
 
-// New validates the config and prepares the state directories.
+// New 校验配置并准备状态目录。
 func New(cfg Config) (*Dispatcher, error) {
 	if cfg.TasksDir == "" || cfg.StateDir == "" || cfg.Store == nil || cfg.KnowledgeVersion == "" {
 		return nil, errors.New("dispatcher: missing config")
@@ -107,9 +107,9 @@ func New(cfg Config) (*Dispatcher, error) {
 	return &Dispatcher{cfg: cfg}, nil
 }
 
-// Next produces exactly one decision for one scheduling round. The order is
-// fixed by design §11.2: reconcile the lease, service already-claimed tasks,
-// then claim the oldest inbox task.
+// Next 为每一轮调度产出恰好一个 decision。顺序由设计 §11.2 固定：
+// 先 reconcile lease，再服务已 claim 的 task，
+// 最后 claim 最老的 inbox task。
 func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 	rec, err := d.ReconcileLease(ctx)
 	if err != nil {
@@ -127,8 +127,8 @@ func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 		return Decision{Action: ActionBusy, ReasonCode: code, ErrorClass: class}, nil
 	}
 
-	// Service claimed-but-unarchived tasks first: complete their lifecycle
-	// before claiming new probes.
+	// 优先服务已 claim 但未归档的 task：先完成它们的生命周期，
+	// 再 claim 新的 probe。
 	processed, err := d.processingTasks()
 	if err != nil {
 		return Decision{}, err
@@ -158,9 +158,8 @@ func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 			}
 			return Decision{Action: ActionResumeAdvisory, TaskHandle: taskID, RunID: runID}, nil
 		default:
-			// The task was claimed but the probe never completed: retry
-			// semantics create a new run (NFR-007). The task is already in
-			// processing, so only the lease needs to be taken.
+			// 该 task 已被 claim 但 probe 从未完成：重试语义会创建新的
+			// run（NFR-007）。task 已在 processing 中，因此只需获取 lease。
 			return d.claimTask(t, true), nil
 		}
 	}
@@ -168,7 +167,7 @@ func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 		return Decision{Action: ActionArchiveDone, TaskHandle: archived}, nil
 	}
 
-	// Nothing claimed needs service: pick the oldest inbox task.
+	// 没有已 claim 的 task 需要服务：挑选最老的 inbox task。
 	tasks, err := d.inboxTasks()
 	if err != nil {
 		return Decision{}, err
@@ -179,11 +178,11 @@ func (d *Dispatcher) Next(ctx context.Context) (Decision, error) {
 	return d.claimInboxTask(tasks[0])
 }
 
-// claimInboxTask resolves the idempotency key before claiming an inbox task
-// (design §11.2.4/§11.2.5): a re-enqueued task whose run already completed is
-// archived for reuse without any model call, and a probe-complete run resumes
-// its advisory instead of re-authenticating the target. Only a key with no
-// reusable run state may start a fresh probe.
+// claimInboxTask 在 claim 一个 inbox task 之前先解析幂等键
+// （设计 §11.2.4/§11.2.5）：run 已完成的重新入队 task 会被归档复用，
+// 不产生任何模型调用；probe-complete 的 run 则恢复其 advisory，
+// 而不是重新认证目标。只有没有可复用 run 状态的键才允许启动
+// 新的 probe。
 func (d *Dispatcher) claimInboxTask(t taskEntry) (Decision, error) {
 	taskID, _, runID, state, err := d.resolveRunIn("inbox", t)
 	if err != nil {
@@ -194,19 +193,20 @@ func (d *Dispatcher) claimInboxTask(t taskEntry) (Decision, error) {
 	}
 	switch state {
 	case artifacts.PeekCompleted:
-		// The completed run verifies: archive the re-enqueued task and reuse
-		// the result. No lease, no model, no target contact. The inbox name
-		// is arbitrary, so the archive canonicalizes it to {handle}.json —
-		// the same invariant the claim path enforces for processing/.
+		// 已完成的 run 通过验证：归档重新入队的 task
+		// 并复用结果。不需要 lease、不需要模型、不接触目标。
+		// inbox 中的文件名是任意的，因此归档会将其规范化为
+		// {handle}.json —— 与 claim 路径对 processing/ 强制的
+		// 不变量一致。
 		if err := moveTask(d.cfg.TasksDir, "inbox", t.name, "done", t.handle+".json"); err != nil {
 			return Decision{}, err
 		}
 		return Decision{Action: ActionArchiveDone, TaskHandle: taskID}, nil
 	case artifacts.PeekProbeComplete:
-		// The probe finished but finalize never ran: claim the task under its
-		// canonical name so the next round services it from processing, and
-		// resume the advisory. No fresh lease is needed — no probe can start
-		// from this decision (design §11.2.5).
+		// probe 已完成但 finalize 从未运行：以其规范名称 claim 该 task，
+		// 让下一轮从 processing 中服务它，并恢复 advisory。
+		// 不需要新的 lease —— 此 decision 不可能启动任何 probe
+		// （设计 §11.2.5）。
 		if err := moveTask(d.cfg.TasksDir, "inbox", t.name, "processing", t.handle+".json"); err != nil {
 			return Decision{}, err
 		}
@@ -219,14 +219,14 @@ func (d *Dispatcher) claimInboxTask(t taskEntry) (Decision, error) {
 		}
 		return Decision{Action: ActionResumeAdvisory, TaskHandle: taskID, RunID: runID}, nil
 	default:
-		// No reusable run state: a fresh probe is genuinely required. The
-		// claim path takes the lease and moves the file inbox → processing.
+		// 没有可复用的 run 状态：确实需要一次新的 probe。
+		// claim 路径会获取 lease 并把文件从 inbox 移入 processing。
 		return d.claimTask(t, false), nil
 	}
 }
 
-// claimTask takes the lease and, for inbox tasks, moves the file
-// inbox → processing under its canonical handle name (design §11.2.2).
+// claimTask 获取 lease，对于 inbox task 则以其规范 handle 名称
+// 把文件从 inbox 移入 processing（设计 §11.2.2）。
 func (d *Dispatcher) claimTask(t taskEntry, alreadyClaimed bool) Decision {
 	if err := d.acquireLease(t.handle); err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -244,25 +244,25 @@ func (d *Dispatcher) claimTask(t taskEntry, alreadyClaimed bool) Decision {
 }
 
 type taskEntry struct {
-	name    string // file name inside the state directory
-	handle  string // opaque task handle (the validated task id)
+	name    string // 状态目录内的文件名
+	handle  string // 不透明的 task handle（即通过校验的 task id）
 	created time.Time
 	taskID  string
 }
 
-// inboxTasks scans and validates the inbox, quarantining bypass files.
+// inboxTasks 扫描并校验 inbox，隔离绕过流程的文件。
 func (d *Dispatcher) inboxTasks() ([]taskEntry, error) {
 	return d.validatedTasks("inbox")
 }
 
-// processingTasks scans and validates the processing directory. A task that
-// became invalid while claimed is quarantined: it must never reach a model.
+// processingTasks 扫描并校验 processing 目录。在 claim 之后变得无效的 task
+// 会被隔离：它绝不能到达模型。
 func (d *Dispatcher) processingTasks() ([]taskEntry, error) {
 	return d.validatedTasks("processing")
 }
 
-// validatedTasks scans one state directory, quarantining malformed task
-// files, and returns the surviving entries in FIFO order.
+// validatedTasks 扫描一个状态目录，隔离格式错误的 task 文件，
+// 并按 FIFO 顺序返回幸存的条目。
 func (d *Dispatcher) validatedTasks(state string) ([]taskEntry, error) {
 	entries, err := d.scanDir(state)
 	if err != nil {
@@ -283,8 +283,8 @@ func (d *Dispatcher) validatedTasks(state string) ([]taskEntry, error) {
 	return tasks, nil
 }
 
-// scanDir lists regular *.json files, ignoring anything else (sidecars,
-// editor droppings).
+// scanDir 列出普通的 *.json 文件，忽略其他任何内容（sidecar 文件、
+// 编辑器残留）。
 func (d *Dispatcher) scanDir(state string) ([]string, error) {
 	dir := filepath.Join(d.cfg.TasksDir, state)
 	entries, err := os.ReadDir(dir)
@@ -300,7 +300,7 @@ func (d *Dispatcher) scanDir(state string) ([]string, error) {
 	return names, nil
 }
 
-// validateTaskFile parses one task file strictly and derives its handle.
+// validateTaskFile 严格解析一个 task 文件并推导出它的 handle。
 func (d *Dispatcher) validateTaskFile(state, name string) (taskEntry, error) {
 	raw, err := os.ReadFile(filepath.Join(d.cfg.TasksDir, state, name))
 	if err != nil {
@@ -319,15 +319,15 @@ func (d *Dispatcher) validateTaskFile(state, name string) (taskEntry, error) {
 
 var errInvalidTask = errors.New("invalid task")
 
-// resolveRun derives the idempotency key and the read-only run state for a
-// claimed task.
+// resolveRun 为一个已 claim 的 task 推导幂等键和只读的
+// run 状态。
 func (d *Dispatcher) resolveRun(t taskEntry) (taskID, hash, runID string, state artifacts.PeekState, err error) {
 	return d.resolveRunIn("processing", t)
 }
 
-// resolveRunIn derives the idempotency key and the read-only run state for a
-// task in the given state directory. The inbox uses it too: the idempotency
-// index must be consulted before a claim, never after (design §11.2.4).
+// resolveRunIn 为给定状态目录中的 task 推导幂等键和只读的
+// run 状态。inbox 也使用它：幂等索引必须在 claim 之前查询，
+// 绝不能在其后（设计 §11.2.4）。
 func (d *Dispatcher) resolveRunIn(stateDir string, t taskEntry) (taskID, hash, runID string, state artifacts.PeekState, err error) {
 	raw, err := os.ReadFile(filepath.Join(d.cfg.TasksDir, stateDir, t.name))
 	if err != nil {
@@ -345,8 +345,8 @@ func (d *Dispatcher) resolveRunIn(stateDir string, t taskEntry) (taskID, hash, r
 	return task.TaskID, hash, runID, state, err
 }
 
-// quarantine moves a malformed task file into failed/ together with a
-// redacted reason sidecar. The sidecar never echoes task content.
+// quarantine 将格式错误的 task 文件移入 failed/，并附带一份经过脱敏的
+// 原因 sidecar。sidecar 绝不回显 task 内容。
 func (d *Dispatcher) quarantine(state, name string) error {
 	reason := struct {
 		SchemaVersion string `json:"schema_version"`
@@ -370,9 +370,9 @@ func (d *Dispatcher) quarantine(state, name string) error {
 	return nil
 }
 
-// moveTask renames a task file between state directories, optionally
-// canonicalizing the file name to the task handle (design §11.2.2: the
-// same-filesystem rename is the atomic claim).
+// moveTask 在状态目录之间重命名 task 文件，可选地把文件名
+// 规范化为 task handle（设计 §11.2.2：同文件系统内的 rename
+// 就是原子的 claim）。
 func moveTask(tasksDir, from, fromName, to, toName string) error {
 	return os.Rename(
 		filepath.Join(tasksDir, from, fromName),

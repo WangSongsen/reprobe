@@ -10,27 +10,26 @@ import (
 	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
-// PeekState is a read-only observation of a run resolved by its idempotency
-// key. The dispatcher uses it to route claimed tasks without ever creating
-// or modifying a run.
+// PeekState 是按 idempotency key 解析出的 run 的只读观察结果。dispatcher
+// 用它来路由已 claim 的 task，而从不创建或修改 run。
 type PeekState int
 
 const (
-	// PeekNone: no run exists for the key yet.
+	// PeekNone：该 key 尚无 run
 	PeekNone PeekState = iota
-	// PeekPending: a run exists but never reached probe-complete. A retry
-	// must create a new run (NFR-007); nothing is reusable.
+	// PeekPending：run 存在但从未到达 probe-complete。重试必须创建新 run
+	// （NFR-007）；没有可复用的内容
 	PeekPending
-	// PeekProbeComplete: the probe finished and the marker verifies.
-	// Advisory/report/finalize may resume; re-authentication is forbidden.
+	// PeekProbeComplete：probe 已完成且标记校验通过。
+	// 可恢复 advisory/report/finalize；禁止重新认证
 	PeekProbeComplete
-	// PeekCompleted: completion verifies; the result is reusable.
+	// PeekCompleted：completion 校验通过；结果可复用
 	PeekCompleted
 )
 
-// Peek reports the run state for an idempotency key without side effects.
-// A missing index reports PeekNone with an empty run id; a tampered run
-// reports ErrTampered so callers fail closed.
+// Peek 无副作用地报告某 idempotency key 的 run 状态。index 缺失时报告
+// PeekNone 且 run id 为空；run 被篡改时报告 ErrTampered，使调用方
+// fail closed。
 func (s *Store) Peek(taskID, normalizedTaskHash, knowledgeVersion string) (PeekState, string, error) {
 	if !validKey(taskID, normalizedTaskHash, knowledgeVersion) {
 		return 0, "", fmt.Errorf("%w: malformed idempotency key", ErrInvalidInput)
@@ -46,9 +45,8 @@ func (s *Store) Peek(taskID, normalizedTaskHash, knowledgeVersion string) (PeekS
 	}
 	runID := index.CurrentRunID
 	if !s.runDirExists(runID) {
-		// The creator crashed between the index write and run dir creation;
-		// Begin repairs that window. From the dispatcher's point of view the
-		// probe never started.
+		// 创建者在写 index 与创建 run 目录之间崩溃；Begin 会修复该窗口。
+		// 从 dispatcher 的角度看，probe 从未开始
 		return PeekPending, "", nil
 	}
 	tampered, err := s.markerExists(runID, tamperedName)
@@ -84,8 +82,8 @@ func (s *Store) Peek(taskID, normalizedTaskHash, knowledgeVersion string) (PeekS
 	}
 }
 
-// HasAdvisory reports whether a validated advisory is staged for the run.
-// Missing staging is not an error: the model may still produce it.
+// HasAdvisory 报告该 run 是否已暂存经过校验的 advisory。
+// 缺少暂存不是错误：模型可能稍后产出它
 func (s *Store) HasAdvisory(runID string) (bool, error) {
 	if !domain.ValidIdentifier(runID) {
 		return false, fmt.Errorf("%w: invalid run id", ErrInvalidInput)
@@ -103,13 +101,12 @@ func (s *Store) HasAdvisory(runID string) (bool, error) {
 	}
 }
 
-// maxAdvisoryBytes bounds the staged advisory payload.
+// maxAdvisoryBytes 限制暂存 advisory 负载的大小
 const maxAdvisoryBytes = 64 << 10
 
-// StageAdvisory atomically writes the LLM advisory into advisory-staging/.
-// It is only legal between probe-complete and completion; the payload must
-// be valid JSON within the size bound. Schema validation stays with the
-// application layer.
+// StageAdvisory 将 LLM 产出的 advisory 原子写入 advisory-staging/。
+// 仅在 probe-complete 与 completion 之间合法；负载必须是大小限制内的合法
+// JSON。schema 校验留给应用层。
 func (r *Run) StageAdvisory(raw []byte) error {
 	s := r.store
 	s.mu.Lock()

@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 
 // ---------------------------------------------------------------------------
-// Domain types (shared with the strict config loader)
+// 领域类型（与严格 config 加载器共享）
 // ---------------------------------------------------------------------------
 
 export interface TargetTuple {
@@ -38,8 +38,8 @@ export type AddressClass =
   | 'invalid';
 
 // ---------------------------------------------------------------------------
-// Validation primitives (defense in depth: the service re-validates task
-// inputs even though the CLI performs schema validation first)
+// 校验原语（纵深防御：即使 CLI 已先做 schema 校验，service 仍会重新校验
+// task 输入）
 // ---------------------------------------------------------------------------
 
 const CREDENTIAL_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -49,8 +49,8 @@ export const DANGEROUS_REF_NAMES: ReadonlySet<string> = new Set([
   'constructor',
 ]);
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
-// Bare hostname or IP literal: no URL scheme, no userinfo, no wildcards,
-// no whitespace, no path separators. Leading ':' is allowed for IPv6 literals.
+// 裸主机名或 IP 字面量：不含 URL scheme、不含 userinfo、不含通配符、
+// 不含空白字符、不含路径分隔符。IPv6 字面量允许以 ':' 开头。
 const HOST_PATTERN = /^[A-Za-z0-9:][A-Za-z0-9._:-]*$/;
 const MAX_HOST_LENGTH = 253;
 const MAX_PATH_LENGTH = 1024;
@@ -83,11 +83,11 @@ export function isIpLiteral(host: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Special address classification (SAF-001)
+// 特殊地址分类（SAF-001）
 //
-// Default deny: loopback, unspecified, link-local, cloud metadata, multicast.
-// Private ranges are denied unless the host is explicitly declared as a
-// special-address exception (docker lab internal service names).
+// 默认拒绝：loopback、unspecified、link-local、云 metadata、multicast。
+// 私有网段默认拒绝，除非该 host 被显式声明为特殊地址例外
+// （docker lab 内部 service name）。
 // ---------------------------------------------------------------------------
 
 export function classifyAddress(ip: string): AddressClass {
@@ -116,7 +116,7 @@ function classifyIpv4(ip: string): AddressClass {
 }
 
 function classifyIpv6(ip: string): AddressClass {
-  // Canonical forms only; zone ids are stripped before classification.
+  // 仅接受规范形式；zone id 在分类之前剥离。
   const normalized = ip.toLowerCase().split('%')[0] as string;
   if (normalized === '::1') return 'loopback';
   if (normalized === '::') return 'unspecified';
@@ -124,18 +124,18 @@ function classifyIpv6(ip: string): AddressClass {
   if (normalized.startsWith('fe80:')) return 'link_local';
   if (normalized.startsWith('ff')) return 'multicast';
   if (normalized.startsWith('fc') || normalized.startsWith('fd')) return 'private';
-  // IPv4-mapped (::ffff:0:0/96) and NAT64 well-known (64:ff9b::/96,
-  // RFC 6052) addresses carry an IPv4 address in their low 32 bits; the
-  // dial layer reaches that IPv4 (the kernel for v4-mapped, a NAT64
-  // translator for 64:ff9b), so classify the embedded address instead of
-  // the wrapper — otherwise a rebinding AAAA answer could smuggle a
-  // loopback/private/metadata address past SAF-001 as "public".
+  // IPv4-mapped（::ffff:0:0/96）与 NAT64 well-known（64:ff9b::/96，
+  // RFC 6052）地址在其低 32 位中携带一个 IPv4 地址；dial 层实际到达的
+  // 是这个 IPv4（v4-mapped 由内核处理，64:ff9b 由 NAT64 转换器处理），
+  // 因此应分类内嵌地址而非外层包装 —— 否则一次 rebinding 的 AAAA
+  // 应答可把 loopback/private/metadata 地址伪装成 "public" 混过
+  // SAF-001。
   const embedded = extractEmbeddedIpv4(normalized);
   if (embedded !== undefined) return classifyIpv4(embedded);
   return 'public';
 }
 
-// Trailing dotted-quad suffix (RFC 4291 section 2.2 point 3).
+// 结尾的 dotted-quad 后缀（RFC 4291 第 2.2 节第 3 点）。
 const DOTTED_QUAD_RE = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 function dottedQuadToHex(normalized: string): string {
@@ -174,11 +174,11 @@ function extractEmbeddedIpv4(normalized: string): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// DNS pinning / rebinding defense (SAF-001)
+// DNS pin / rebinding 防御（SAF-001）
 //
-// The hostname is resolved exactly once; EVERY resolved address must pass the
-// special-address check (a single special address invalidates the resolution,
-// defending against rebinding-style answers) and the first address is pinned.
+// 主机名恰好解析一次；解析出的每一个地址都必须通过特殊地址检查
+// （只要有一个特殊地址，整个解析结果即无效，以此防御 rebinding 式应答），
+// 且 pin 第一个地址。
 // ---------------------------------------------------------------------------
 
 export type PinOutcome =
@@ -201,12 +201,12 @@ export function pinAddress(
     const addressClass = classifyAddress(address);
     const allowed =
       addressClass === 'public' ||
-      // special_hosts is a service-name exception (SAF-001: "Docker lab 使用
-      // 显式内部服务名例外"): it never authorizes an IP literal host, even
-      // if a set somehow contains one.
+      // special_hosts 是 service name 例外（SAF-001："Docker lab 使用显式
+      // 内部服务名例外"）：它从不放行 IP 字面量 host，即使集合中不知何故
+      // 包含一个也不会。
       (addressClass === 'private' && !isIpLiteral(host) && specialHosts.has(host));
     if (!allowed) {
-      // Never echo the resolved IP: only the denied class is reported.
+      // 绝不回显解析出的 IP：只上报被拒绝的类别。
       return {
         ok: false,
         code: 'ADDRESS_DENIED',
@@ -218,11 +218,11 @@ export function pinAddress(
 }
 
 // ---------------------------------------------------------------------------
-// HMAC fingerprints
+// HMAC fingerprint
 //
-// HMAC-SHA-256 with the instance key (injected at runtime, never hardcoded).
-// The prefix carries the non-secret key id for rotation and replay checks.
-// Raw hosts and secret values never appear in fingerprint output.
+// 使用实例密钥的 HMAC-SHA-256（运行时注入，绝不硬编码）。
+// 前缀携带非敏感的 key id，用于轮换与重放检查。
+// 原始 host 与秘密值绝不出现在 fingerprint 输出中。
 // ---------------------------------------------------------------------------
 
 function hmacHex(input: string, key: string): string {
@@ -244,8 +244,8 @@ export function computeCredentialFingerprint(
   key: string,
   keyId: string,
 ): string {
-  // Username/password are deliberately excluded: the ref is the canonical
-  // identifier and scope/target binding is the identity that matters.
+  // username/password 被有意排除：ref 是规范标识符，
+  // scope/target 绑定才是关键的身份。
   const digest = hmacHex(
     `${ref}\n${credential.scopeId}\n${credential.target.host}\n` +
       `${String(credential.target.port)}\n${credential.target.path}\n`,
@@ -255,15 +255,15 @@ export function computeCredentialFingerprint(
 }
 
 // ---------------------------------------------------------------------------
-// Redaction boundary
+// 脱敏边界
 //
-// Logs/errors may carry credential refs, HMAC fingerprints and non-sensitive
-// aliases only. Secret values are replaced with a fixed marker.
+// 日志/错误只能携带 credential ref、HMAC fingerprint 与非敏感别名。
+// 秘密值一律替换为固定标记。
 // ---------------------------------------------------------------------------
 
 export function redactSecrets(text: string, secrets: Iterable<string>): string {
   const unique = [...new Set(secrets)].filter((secret) => secret.length > 0);
-  // Longest first so overlapping secrets cannot leak a tail fragment.
+  // 先替换最长的，使相互重叠的秘密不会泄漏尾部片段。
   unique.sort((a, b) => b.length - a.length);
   let out = text;
   for (const secret of unique) {
@@ -273,14 +273,14 @@ export function redactSecrets(text: string, secrets: Iterable<string>): string {
 }
 
 // ---------------------------------------------------------------------------
-// authorizeProbe: the policy boundary for one probe request
+// authorizeProbe：单个 probe 请求的策略边界
 //
-// Pure logic; all I/O is injected. Denial paths never invoke dial, and most
-// denials also avoid credential lookup and DNS resolution entirely. The check
-// order mirrors the design contract's error table:
-//   ref syntax -> defensive target validation -> credential lookup ->
-//   credential-target binding -> allowlist -> single DNS resolution + pin ->
-//   dial the pinned IP (keeping the original host for RTSP Host semantics).
+// 纯逻辑；所有 I/O 均注入。拒绝路径绝不调用 dial，多数拒绝还
+// 完全避免 credential 查询与 DNS 解析。检查顺序与设计契约的错误表
+// 一致：
+//   ref 语法 -> 防御性 target 校验 -> credential 查询 ->
+//   credential-target 绑定 -> allowlist -> 单次 DNS 解析 + pin ->
+//   dial 被 pin 的 IP（保留原始 host 用于 RTSP Host 语义）。
 // ---------------------------------------------------------------------------
 
 export interface AuthorizeDeps {
@@ -312,9 +312,9 @@ function truncateRef(ref: string): string {
   return ref.length <= 64 ? ref : `${ref.slice(0, 61)}...`;
 }
 
-// Ref names are echoed in error paths: replace anything outside the safe
-// charset so error messages cannot be log-injected through a malicious ref
-// (control characters would survive into NDJSON evidence lines).
+// ref 名称会出现在错误路径中：替换安全字符集之外的任何内容，
+// 使错误消息无法通过恶意 ref 注入日志
+// （控制字符会原样进入 NDJSON evidence 行）。
 export function displayRef(ref: string): string {
   return /^[A-Za-z0-9._-]+$/.test(ref) ? ref : '<invalid>';
 }
@@ -327,10 +327,10 @@ export async function authorizeProbe(
   specialHosts: ReadonlySet<string>,
   deps: AuthorizeDeps,
 ): Promise<AuthorizeOutcome> {
-  // 1. Credential ref syntax, before any lookup.
+  // 1. credential ref 语法检查，先于任何查询。
   if (!isValidCredentialRef(credentialRef)) {
-    // displayRef first: this branch runs before syntax validation, so the
-    // ref may contain control characters that must never reach the logs.
+    // 先调用 displayRef：此分支在语法校验之前执行，因此 ref 中可能
+    // 含有绝不能进入日志的控制字符。
     return {
       ok: false,
       code: 'CREDENTIAL_REF_INVALID',
@@ -338,7 +338,7 @@ export async function authorizeProbe(
     };
   }
 
-  // 2. Defensive target validation, before any lookup.
+  // 2. 防御性 target 校验，先于任何查询。
   if (!validateHost(target.host)) {
     return {
       ok: false,
@@ -354,7 +354,7 @@ export async function authorizeProbe(
     };
   }
 
-  // 3. Credential lookup through Map semantics (no prototype chain).
+  // 3. 通过 Map 语义查询 credential（不经过原型链）。
   const credential = deps.credentials.get(credentialRef);
   if (credential === undefined) {
     return {
@@ -364,7 +364,7 @@ export async function authorizeProbe(
     };
   }
 
-  // 4. Credential-target binding (SAF-002): exact scope + host + port + path.
+  // 4. credential-target 绑定（SAF-002）：scope + host + port + path 完全一致。
   const bound = credential.target;
   if (
     credential.scopeId !== scopeId ||
@@ -384,7 +384,7 @@ export async function authorizeProbe(
     };
   }
 
-  // 5. Allowlist (SAF-001): exact host + port + path only.
+  // 5. allowlist（SAF-001）：仅要求 host + port + path 完全一致。
   const listed = allowlist.some(
     (entry) =>
       entry.host === target.host &&
@@ -404,9 +404,9 @@ export async function authorizeProbe(
     };
   }
 
-  // 6. Resolve exactly once and pin (rebinding defense). The real transport
-  // injects an async resolver (node:dns/promises); await it even though the
-  // unit-test fakes are synchronous — awaiting a plain array is a no-op.
+  // 6. 恰好解析一次并 pin（rebinding 防御）。真实 transport 注入异步
+  // resolver（node:dns/promises）；即使单元测试的 fake 是同步的也要
+  // await —— 对普通数组 await 是空操作。
   const resolved = isIpLiteral(target.host) ? [target.host] : await deps.resolveDns(target.host);
   const pinned = pinAddress(resolved, target.host, specialHosts);
   if (!pinned.ok) {
@@ -422,7 +422,7 @@ export async function authorizeProbe(
     };
   }
 
-  // 7. Fingerprints, then the single target operation.
+  // 7. 计算 fingerprint，然后执行唯一一次目标操作。
   const targetFingerprint = computeTargetFingerprint(
     target,
     deps.fingerprintKey,

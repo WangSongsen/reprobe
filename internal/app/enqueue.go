@@ -8,9 +8,8 @@ import (
 	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
-// RunEnqueue strictly validates a task and atomically admits it into the
-// inbox (design §11.2.1). The dispatcher re-validates on the way out, so a
-// bypass file can never reach a model.
+// RunEnqueue 严格校验 task 并以原子方式将其收进 inbox（设计 §11.2.1）。
+// dispatcher 在出队时会重新校验，因此绕过校验的文件绝不可能到达模型。
 func RunEnqueue(env Env, raw []byte) (string, error) {
 	task, err := domain.ParseRetestTask(raw)
 	if err != nil {
@@ -24,7 +23,7 @@ func RunEnqueue(env Env, raw []byte) (string, error) {
 		return "", fmt.Errorf("create inbox: %w", err)
 	}
 	path := filepath.Join(dir, task.TaskID+".json")
-	// O_EXCL admits each task id exactly once; a duplicate is a caller bug.
+	// O_EXCL 保证每个 task id 只能被接收一次；重复是调用方的 bug。
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return "", fmt.Errorf("enqueue %s: %w", task.TaskID, err)

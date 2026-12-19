@@ -16,7 +16,7 @@ type factValue struct {
 	value   any
 }
 
-// Evaluate applies the first matching declarative rule to validated evidence.
+// Evaluate 将第一条匹配的声明式规则应用到已校验的 evidence 上。
 func Evaluate(rules *RuleSet, evidence domain.EvidenceBundle) (domain.Result, error) {
 	if rules == nil || len(rules.rules) == 0 || rules.knowledgeVersion == "" ||
 		domain.ValidateEvidenceBundle(evidence, evidence.RunID) != nil {

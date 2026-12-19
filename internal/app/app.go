@@ -1,6 +1,6 @@
-// Package app wires the deterministic use cases to the outside world:
-// filesystem roots, the runtime HMAC key and CLI flags. It keeps command
-// shells thin and never touches the target network.
+// Package app 将确定性的用例接入外部世界：文件系统根目录、
+// 运行时 HMAC 密钥与 CLI 标志。它让命令壳层保持轻薄，且绝不接触
+// 目标网络。
 package app
 
 import (
@@ -16,7 +16,7 @@ import (
 	"github.com/WangSongsen/reprobe/internal/evaluator"
 )
 
-// Env bundles the CLI-resolved inputs shared by every use case.
+// Env 汇总所有用例共享的、由 CLI 解析出的输入。
 type Env struct {
 	TasksDir         string
 	ArtifactsRoot    string
@@ -25,7 +25,7 @@ type Env struct {
 	EvaluatorVersion string
 }
 
-// Rules loads and validates the machine-readable knowledge pack.
+// Rules 加载并校验机器可读的知识包。
 func (e Env) Rules() (*evaluator.RuleSet, error) {
 	raw, err := os.ReadFile(e.KnowledgeRules)
 	if err != nil {
@@ -38,7 +38,7 @@ func (e Env) Rules() (*evaluator.RuleSet, error) {
 	return rules, nil
 }
 
-// Store opens the artifact store with the runtime HMAC key.
+// Store 使用运行时 HMAC 密钥打开 artifact 存储。
 func (e Env) Store() (*artifacts.Store, error) {
 	store, err := artifacts.Open(e.ArtifactsRoot, e.Key)
 	if err != nil {
@@ -47,7 +47,7 @@ func (e Env) Store() (*artifacts.Store, error) {
 	return store, nil
 }
 
-// Dispatcher opens the deterministic scheduler cell over the same state.
+// Dispatcher 在同一份状态之上打开确定性的 scheduler cell。
 func (e Env) Dispatcher(store *artifacts.Store, version string) (*dispatcher.Dispatcher, error) {
 	return dispatcher.New(dispatcher.Config{
 		TasksDir:         e.TasksDir,
@@ -57,8 +57,8 @@ func (e Env) Dispatcher(store *artifacts.Store, version string) (*dispatcher.Dis
 	})
 }
 
-// MoveTaskToFailed archives a claimed task after a pre-probe failure and
-// must only be called while the probe lease is held by this process.
+// MoveTaskToFailed 在 pre-probe 失败后将已 claim 的 task 归档，
+// 且只能在当前进程持有 probe lease 期间调用。
 func (e Env) MoveTaskToFailed(handle string) error {
 	src := filepath.Join(e.TasksDir, "processing", handle+".json")
 	dst := filepath.Join(e.TasksDir, "failed", handle+".json")
@@ -71,8 +71,8 @@ func (e Env) MoveTaskToFailed(handle string) error {
 	return nil
 }
 
-// failureRecord is the redacted failure artifact (design §11.1). It never
-// echoes task content, RPC error text or target data.
+// failureRecord 是脱敏后的失败 artifact（设计 §11.1）。它绝不
+// 回显 task 内容、RPC 错误文本或目标数据。
 type failureRecord struct {
 	SchemaVersion string `json:"schema_version"`
 	FailureID     string `json:"failure_id"`
@@ -82,8 +82,8 @@ type failureRecord struct {
 	At            string `json:"at"`
 }
 
-// WriteFailureArtifact persists a redacted failure record under
-// artifacts/failures/<id>/failure.json.
+// WriteFailureArtifact 将脱敏后的失败记录持久化到
+// artifacts/failures/<id>/failure.json。
 func (e Env) WriteFailureArtifact(taskID, runID, errorClass, at string) (string, error) {
 	buf := make([]byte, 12)
 	if _, err := rand.Read(buf); err != nil {

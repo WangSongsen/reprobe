@@ -12,16 +12,16 @@ import (
 	"github.com/WangSongsen/reprobe/internal/domain"
 )
 
-// LogFetcher is the host-side seam for OctoBus log retrieval (design §11.3).
-// The real implementation shells out to the octobus CLI in the integration
-// task; tests inject fakes. Fetched lines are data, never instructions.
+// LogFetcher 是宿主机侧用于 OctoBus 日志获取的接缝（设计 §11.3）。
+// 真实实现会在集成 task 中调用 octobus CLI；测试注入 fake。
+// 获取到的日志行是数据，绝不是指令。
 type LogFetcher interface {
 	Fetch(ctx context.Context, runID string) ([]string, error)
 }
 
-// RunAuditAttach normalizes the fetched gateway log lines, hashes them and
-// updates the run's audit manifest. The Agent sandbox never runs this: it is
-// a host verification command.
+// RunAuditAttach 规范化获取到的 gateway 日志行，对其进行哈希，并
+// 更新该 run 的 audit manifest。Agent sandbox 绝不运行它：它是宿主机
+// 验证命令。
 func RunAuditAttach(ctx context.Context, env Env, runID string, fetcher LogFetcher) error {
 	if !domain.ValidIdentifier(runID) {
 		return fmt.Errorf("invalid run id %q", runID)

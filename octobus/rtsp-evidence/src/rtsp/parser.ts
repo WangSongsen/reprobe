@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------------------
-// RTSP response parsing (RFC 2326 / RFC 7826, TCP interleaving not supported)
+// RTSP 响应解析（RFC 2326 / RFC 7826，不支持 TCP interleaving）
 //
-// Strict parsing is intentional: the probe must distinguish a healthy Digest
-// challenge from a malformed or oversized response. Every rejection carries a
-// static error message — raw response bytes are never echoed, so a malicious
-// or misconfigured target cannot inject content into our error paths.
+// 严格解析是有意为之：probe 必须能区分健康的 Digest challenge
+// 与格式错误或超大的响应。每次拒绝都携带静态错误消息 —— 原始
+// 响应字节绝不回显，因此恶意或配置错误的目标无法向我们的
+// 错误路径注入内容。
 // ---------------------------------------------------------------------------
 
-export const MAX_HEADER_BYTES = 64 * 1024; // header region cap (SAF-004 hardening)
-export const MAX_BODY_BYTES = 256 * 1024; // SDP bodies are small; cap hostile claims
+export const MAX_HEADER_BYTES = 64 * 1024; // header 区域上限（SAF-004 加固）
+export const MAX_BODY_BYTES = 256 * 1024; // SDP body 很小；对敌意的声明设上限
 export const MAX_HEADER_COUNT = 128;
 
 export type RtspParseErrorCode =
@@ -45,12 +45,12 @@ export interface RtspResponse {
 const STATUS_LINE_PATTERN = /^(RTSP\/1\.0)[ \t]+([0-9]{3})(?:[ \t]+([^\r\n]*))?$/;
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const SCHEME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-// 0x0d (\r) is listed explicitly: a bare CR inside a header value must be
-// rejected just like every other control character.
+// 0x0d（\r）被显式列出：header 值中单独出现的 CR 必须
+// 像其他控制字符一样被拒绝。
 const VALUE_CONTROL_CHARS = /[\u0000-\u0008\u000a-\u000c\u000d\u000e-\u001f\u007f]/;
-// Schemes we can name when deciding how to split a comma-separated challenge
-// list. Unknown vendor schemes still parse; the decision layer only ever
-// accepts Digest (SAF-003).
+// 决定如何切分逗号分隔的 challenge 列表时能识别的 scheme。
+// 未知的厂商 scheme 仍可解析；决策层永远只接受 Digest
+// （SAF-003）。
 const KNOWN_SCHEMES: ReadonlySet<string> = new Set([
   'digest',
   'basic',
@@ -60,7 +60,7 @@ const KNOWN_SCHEMES: ReadonlySet<string> = new Set([
 ]);
 
 // ---------------------------------------------------------------------------
-// Status line
+// status line
 // ---------------------------------------------------------------------------
 
 export function parseStatusLine(line: string): RtspStatusLine {
@@ -77,7 +77,7 @@ export function parseStatusLine(line: string): RtspStatusLine {
 }
 
 // ---------------------------------------------------------------------------
-// Header block
+// header 块
 // ---------------------------------------------------------------------------
 
 interface ParsedHeaderBlock {
@@ -134,7 +134,7 @@ function parseContentLength(value: string): number {
 }
 
 // ---------------------------------------------------------------------------
-// Incremental response accumulation for fragmented socket reads
+// 面向分片 socket 读取的增量响应累积
 // ---------------------------------------------------------------------------
 
 const CRLFCRLF = Buffer.from('\r\n\r\n');
@@ -180,10 +180,10 @@ export class ResponseAccumulator {
       }
       return;
     }
-    // The terminator offset is exactly the header region size (buffer
-    // [0, terminator)); enforce the same cap here so an oversized region
-    // cannot sneak in when the terminator arrives together with the last
-    // chunk instead of being buffered without it.
+    // terminator 偏移量恰好就是 header 区域大小（buffer
+    // [0, terminator)）；在这里执行同样的上限检查，使超大的区域不能
+    // 借 terminator 与最后一块数据同时到达之机混入
+    // （而不是在没有 terminator 时先被缓冲）。
     if (terminator > MAX_HEADER_BYTES) {
       throw new RtspParseError('HEADER_TOO_LARGE', 'RTSP response headers exceed the size cap');
     }
@@ -231,12 +231,12 @@ export class ResponseAccumulator {
 }
 
 // ---------------------------------------------------------------------------
-// WWW-Authenticate challenge extraction
+// WWW-Authenticate challenge 提取
 // ---------------------------------------------------------------------------
 
 export interface WwwAuthenticateEntry {
-  readonly scheme: string; // normalized lowercase token
-  readonly params: string; // raw parameter string after the scheme
+  readonly scheme: string; // 规范化后的小写 token
+  readonly params: string; // scheme 之后的原始参数字符串
 }
 
 export function parseWwwAuthenticate(values: readonly string[]): WwwAuthenticateEntry[] {
@@ -246,10 +246,10 @@ export function parseWwwAuthenticate(values: readonly string[]): WwwAuthenticate
       throw new RtspParseError('MALFORMED_CHALLENGE', 'malformed WWW-Authenticate header');
     }
     const segments = splitOutsideQuotes(value);
-    // A comma-separated value may hold several challenges ("Basic ..., Digest ...")
-    // but commas also separate parameters inside one challenge. A segment that
-    // begins with a scheme token followed by whitespace starts a new challenge;
-    // any other segment is a parameter of the challenge before it.
+    // 逗号分隔的值可能包含多个 challenge（"Basic ..., Digest ..."），
+    // 但逗号同样分隔单个 challenge 内部的参数。以 scheme token 开头、
+    // 后随空白字符的 segment 开启一个新 challenge；
+    // 其他 segment 是前一个 challenge 的参数。
     let current: { scheme: string; parts: string[] } | null = null;
     for (const segment of segments) {
       const start = parseChallengeStart(segment);
@@ -278,14 +278,14 @@ export function parseWwwAuthenticate(values: readonly string[]): WwwAuthenticate
   return entries;
 }
 
-// Returns { scheme, rest } when the segment starts a new challenge, or null
-// when it is a name=value parameter continuing the previous challenge.
+// 当 segment 开启新 challenge 时返回 { scheme, rest }；当它是延续前一个
+// challenge 的 name=value 参数时返回 null。
 //
-// The comma in a WWW-Authenticate value separates either challenges or
-// parameters, so the boundary is ambiguous; the same lookahead curl uses:
-// a segment whose leading token is a known scheme starts a new challenge, and
-// a segment containing '=' is otherwise a parameter. A bare unknown token is
-// treated as an unknown scheme (fail-closed upstream).
+// WWW-Authenticate 值中的逗号既分隔 challenge 也分隔参数，因此
+// 边界是模糊的；这里采用与 curl 相同的向前看策略：前导 token
+// 是已知 scheme 的 segment 开启新 challenge，否则含 '=' 的 segment
+// 是参数。单独的未知 token 视为未知 scheme
+// （上游 fail closed）。
 function parseChallengeStart(segment: string): { scheme: string; rest: string } | null {
   const trimmed = segment.trim();
   const boundary = trimmed.search(/[ \t=]/);
@@ -299,7 +299,7 @@ function parseChallengeStart(segment: string): { scheme: string; rest: string } 
       rest: boundary === -1 ? '' : trimmed.slice(boundary).trim(),
     };
   }
-  if (trimmed.includes('=')) return null; // parameter of the previous challenge
+  if (trimmed.includes('=')) return null; // 前一个 challenge 的参数
   if (!SCHEME_PATTERN.test(token)) {
     throw new RtspParseError('MALFORMED_CHALLENGE', 'malformed WWW-Authenticate header');
   }
@@ -309,8 +309,8 @@ function parseChallengeStart(segment: string): { scheme: string; rest: string } 
   };
 }
 
-// Splits on commas that are not inside quoted strings. A comma inside a
-// quoted realm (realm="a,b") must not be mistaken for a challenge separator.
+// 在引号字符串之外的逗号处切分。引号内 realm（realm="a,b"）中的逗号
+// 绝不能误当作 challenge 分隔符。
 function splitOutsideQuotes(value: string): string[] {
   const parts: string[] = [];
   let current = '';

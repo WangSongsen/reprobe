@@ -9,10 +9,9 @@ import (
 	"github.com/WangSongsen/reprobe/internal/report"
 )
 
-// RunVerifyRun re-checks one completed run end to end: integrity, schema
-// versions, cross-artifact bindings, evidence references and rule ids. It is
-// the per-run slice of the single acceptance entrypoint. The machine readable
-// outcome is returned to the caller; the command layer owns the printing.
+// RunVerifyRun 对一个已完成的 run 进行端到端复查：完整性、schema
+// 版本、跨 artifact 绑定、evidence 引用与规则 id。它是单一验收入口中
+// 按 run 划分的切片。机器可读的 outcome 返回给调用方；打印由命令层负责。
 func RunVerifyRun(ctx context.Context, env Env, runID string) ([]byte, error) {
 	if !domain.ValidIdentifier(runID) {
 		return nil, fmt.Errorf("invalid run id %q", runID)

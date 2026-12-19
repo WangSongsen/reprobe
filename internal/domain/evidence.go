@@ -43,7 +43,7 @@ const (
 	UnsupportedAuthScheme ErrorClass = "unsupported_auth_scheme"
 )
 
-// EvidenceBundle is the redacted JSON artifact. The RPC wire type is generated.
+// EvidenceBundle 是经过脱敏的 JSON artifact。RPC wire 类型由代码生成。
 type EvidenceBundle struct {
 	SchemaVersion     string    `json:"schema_version"`
 	EvidenceID        string    `json:"evidence_id"`
@@ -112,8 +112,8 @@ func ValidateEvidenceBundle(b EvidenceBundle, expectedRunID string) error {
 			return errInvalidEvidence
 		}
 		seen[a.ID] = true
-		// A terminal outcome ends the sequence. A budget cutoff can leave a
-		// valid prefix even if the last recorded attempt was successful.
+		// 终止性 outcome 结束整个序列。budget 截断可以留下一个有效前缀，
+		// 即使最后记录的 attempt 是成功的。
 		if i+1 < len(b.Attempts) && a.Outcome != Rejected && !(a.Kind == HistoricalCredential && a.Outcome == Accepted) {
 			return errInvalidEvidence
 		}
@@ -121,8 +121,8 @@ func ValidateEvidenceBundle(b EvidenceBundle, expectedRunID string) error {
 			elapsed += uint64(*a.LatencyMS)
 		}
 	}
-	// This is only a lower bound on method duration. DNS and preflight are
-	// excluded, and one authenticated attempt may include two round trips.
+	// 这只是方法耗时的下界。DNS 和 preflight 未被计入，
+	// 且一次已认证的 attempt 可能包含两次网络往返。
 	if elapsed > 20000 {
 		return errInvalidEvidence
 	}
@@ -173,8 +173,8 @@ func (a Attempt) valid(key string) bool {
 	return false
 }
 
-// EvidenceFromProto snapshots generated values, preserving optional presence.
-// Unknown enum names fail the same checks as unknown strings in local JSON.
+// EvidenceFromProto 对生成值做快照，保留可选字段是否有值。
+// 未知的枚举名会像本地 JSON 中的未知字符串一样使校验失败。
 func EvidenceFromProto(w *v1.EvidenceBundle, expectedRunID string) (EvidenceBundle, error) {
 	if w == nil || w.Probe == nil || w.CollectedAt.CheckValid() != nil || len(w.Attempts) > 3 ||
 		len(w.ProtoReflect().GetUnknown()) != 0 || len(w.Probe.ProtoReflect().GetUnknown()) != 0 ||

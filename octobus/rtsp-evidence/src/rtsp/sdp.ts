@@ -1,9 +1,9 @@
 // ---------------------------------------------------------------------------
-// SDP validity check (RFC 8866 session descriptions)
+// SDP 有效性检查（RFC 8866 session description）
 //
-// The probe only cares whether a DESCRIBE 200 body is a parseable SDP
-// description (EvidenceBundle sdp_valid is true only for "DESCRIBE 200 +
-// complete SDP parse success"). Empty or malformed bodies are invalid.
+// probe 只关心 DESCRIBE 200 的 body 是否是可解析的 SDP 描述
+// （EvidenceBundle 的 sdp_valid 仅在 "DESCRIBE 200 + SDP 完整解析成功"
+// 时为 true）。空 body 或格式错误的 body 均无效。
 // ---------------------------------------------------------------------------
 
 import { MAX_BODY_BYTES as MAX_SDP_BYTES } from './parser.js';
@@ -21,7 +21,7 @@ export function isValidSdp(body: Buffer | string): boolean {
   const lines = text.split(/\r\n|\n|\r/).filter((line) => line !== '');
   if (lines.length === 0) return false;
 
-  // The first line must be exactly the protocol version line.
+  // 首行必须恰好是协议版本行。
   if (lines[0] !== 'v=0') return false;
 
   let hasOrigin = false;

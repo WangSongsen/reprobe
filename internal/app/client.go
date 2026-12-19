@@ -16,11 +16,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// NewOctoBusRetestClient builds the Connect client for the OctoBus gateway.
-// The bearer token and the per-run User-Agent are injected by the wrapping
-// HTTP client: the gateway access log then correlates one run to one call
-// (design §11.3). The client speaks only to the gateway; the service owns
-// the target network.
+// NewOctoBusRetestClient 构建面向 OctoBus gateway 的 Connect 客户端。
+// bearer token 与按 run 区分的 User-Agent 由外层 HTTP 客户端注入：这样
+// gateway 访问日志即可把一个 run 关联到一次调用（设计 §11.3）。该客户端
+// 只与 gateway 通信；目标网络由服务侧负责。
 func NewOctoBusRetestClient(baseURL, token string, inner *http.Client) (RetestClient, error) {
 	if baseURL == "" || token == "" || inner == nil {
 		return nil, fmt.Errorf("octobus client: base URL, token and HTTP client are required")
@@ -38,10 +37,10 @@ func (g *gatewayRetestClient) Retest(ctx context.Context, req *v1.RetestRTSPWeak
 	return g.generated.RetestRTSPWeakCredential(ctx, req)
 }
 
-// gatewayHTTPClient decorates every gateway request with the capability
-// token and the run-scoped User-Agent. The Connect default codec is JSON, so
-// the run id is extracted from the request body; a request without an
-// extractable run id still carries the token but no run-scoped agent.
+// gatewayHTTPClient 为每个 gateway 请求附加 capability token 和按 run
+// 区分的 User-Agent。Connect 的默认编解码格式是 JSON，因此 run id 从
+// 请求体中提取；无法提取 run id 的请求仍会携带 token，但没有按 run
+// 区分的 agent。
 type gatewayHTTPClient struct {
 	inner *http.Client
 	token string
@@ -51,14 +50,14 @@ func (g *gatewayHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+g.token)
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
-		// The body is partially consumed and the run id is unknowable:
-		// fail closed instead of forwarding a corrupt request.
+		// 请求体已被部分消费，run id 无从得知：应 fail closed，
+		// 而不是转发一个损坏的请求。
 		return nil, fmt.Errorf("octobus client: read request body: %w", err)
 	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	var probe v1.RetestRTSPWeakCredentialRequest
-	// The Connect transport negotiates the codec; decode by the
-	// content type so the run id can be bound to the User-Agent.
+	// Connect transport 会协商编解码格式；按 content type
+	// 解码，以便把 run id 绑定到 User-Agent。
 	if strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {
 		err = protojson.Unmarshal(body, &probe)
 	} else {

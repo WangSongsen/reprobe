@@ -9,7 +9,7 @@ import {
 } from './policy.js';
 
 // ---------------------------------------------------------------------------
-// Types
+// 类型
 // ---------------------------------------------------------------------------
 
 export interface Budgets {
@@ -35,9 +35,9 @@ export const DEFAULT_BUDGETS: Budgets = Object.freeze({
   maxNetworkRoundTrips: 6,
 });
 
-// SAF-004 hard ceilings: the protocol design fixes these maxima
-// (at most 3 credential groups, 6 Digest round trips, 3s per round trip
-// and a 20s total hard deadline).
+// SAF-004 硬上限：协议设计固定了这些最大值
+// （至多 3 个 credential 组、6 次 Digest round trip、每次 round trip 3 秒，
+// 以及 20 秒的总硬 deadline）。
 const MAX_CREDENTIAL_GROUPS = 3;
 const MAX_NETWORK_ROUND_TRIPS = 6;
 const MAX_ROUND_TRIP_TIMEOUT_MS = 3000;
@@ -46,7 +46,7 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const MAX_KEY_ID_LENGTH = 64;
 
 // ---------------------------------------------------------------------------
-// Validation helpers
+// 校验辅助函数
 // ---------------------------------------------------------------------------
 
 function fail(path: string, problem: string): never {
@@ -116,7 +116,7 @@ function parseTarget(value: unknown, path: string): TargetTuple {
 }
 
 // ---------------------------------------------------------------------------
-// Field whitelists (strict: every level rejects unknown fields)
+// 字段白名单（严格：每一层都拒绝未知字段）
 // ---------------------------------------------------------------------------
 
 const CONFIG_KEYS: ReadonlySet<string> = new Set(['allowlist', 'special_hosts', 'budgets']);
@@ -140,7 +140,7 @@ const BUDGET_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 // ---------------------------------------------------------------------------
-// Parsers
+// 解析器
 // ---------------------------------------------------------------------------
 
 function parseAllowlist(value: unknown): readonly TargetTuple[] {
@@ -160,8 +160,8 @@ function parseSpecialHosts(value: unknown): ReadonlySet<string> {
     if (typeof entry !== 'string' || !validateHost(entry)) {
       fail(`config.special_hosts[${index}]`, 'must be a hostname');
     }
-    // SAF-001/design 9.1: the docker lab exception is for internal service
-    // names only, never IP literals.
+    // SAF-001/design 9.1：docker lab 例外只针对内部 service name，
+    // 绝不针对 IP 字面量。
     if (isIpLiteral(entry)) {
       fail(`config.special_hosts[${index}]`, 'must be a hostname (service name), not an IP literal');
     }
@@ -230,7 +230,7 @@ function parseCredentials(value: unknown): ReadonlyMap<string, CredentialRecord>
   if (Object.keys(record).length === 0) {
     fail('secret.credentials', 'must contain at least one credential');
   }
-  // Map semantics: lookups never hit Object.prototype.
+  // Map 语义：查找永远不会命中 Object.prototype。
   const credentials = new Map<string, CredentialRecord>();
   for (const ref of Object.keys(record)) {
     const shown = displayRef(ref);
@@ -252,7 +252,7 @@ function parseCredentials(value: unknown): ReadonlyMap<string, CredentialRecord>
 }
 
 // ---------------------------------------------------------------------------
-// Entry point
+// 入口
 // ---------------------------------------------------------------------------
 
 export function loadServiceConfig(configJson: unknown, secretJson: unknown): ServiceConfig {

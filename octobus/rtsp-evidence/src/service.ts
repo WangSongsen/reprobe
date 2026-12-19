@@ -1,26 +1,26 @@
 // ---------------------------------------------------------------------------
-// rtsp-evidence service: RPC method binding + orchestration
+// rtsp-evidence service：RPC 方法绑定 + 编排
 //
-// Binds the gen/ts `RTSPEvidenceService.retestRTSPWeakCredential` unary
-// method (the only method this capability exposes, design §5.2) and
-// orchestrates one probe end to end:
+// 绑定 gen/ts 的 `RTSPEvidenceService.retestRTSPWeakCredential` unary
+// 方法（本 capability 暴露的唯一方法，design §5.2），并端到端编排一次
+// probe：
 //
-//   1. non-blocking single-probe capacity gate (SAF-004) — a busy gate
-//      answers ResourceExhausted before any credential parsing, DNS
-//      resolution or target work (zero pre-operations, design §9);
-//   2. defensive request validation (no I/O);
-//   3. policy boundary: authorizeProbe (credential ref -> target ->
-//      credential lookup -> credential/scope/target binding -> allowlist ->
-//      single DNS resolution + pin);
-//   4. the injected probe adapter (real transport) against the pinned IP.
+//   1. 非阻塞的单 probe 容量 gate（SAF-004）—— gate 被占用时，在任何
+//      credential 解析、DNS 解析或目标操作之前就以 ResourceExhausted
+//      应答（零前置操作，design §9）；
+//   2. 防御性请求校验（无 I/O）；
+//   3. 策略边界：authorizeProbe（credential ref -> target ->
+//      credential 查询 -> credential/scope/target 绑定 -> allowlist ->
+//      单次 DNS 解析 + pin）；
+//   4. 注入的 probe adapter（真实 transport）针对被 pin 的 IP 执行。
 //
-// Denial channels (design §9.1): policy denials return a Connect
-// PermissionDenied-semantics error AND write a local sanitized failure
-// artifact (reason code, no secrets); capacity refusals return
-// ResourceExhausted semantics with no artifact. Token/authorization receipt
-// verification stays at the OctoBus gateway; this slice only defensively
-// checks the receipt ref is present and control-character-free, and the
-// receipt value never appears in any artifact.
+// 拒绝通道（design §9.1）：策略拒绝返回 Connect
+// PermissionDenied 语义的错误，并写入本地经过脱敏的
+// failure artifact（只有 reason code，不含秘密）；容量拒绝返回
+// ResourceExhausted 语义且不产生 artifact。Token/authorization
+// receipt 校验留在 OctoBus gateway；本切片只做防御性检查：
+// receipt ref 存在且不含控制字符，receipt 值绝不进入任何
+// artifact。
 // ---------------------------------------------------------------------------
 
 import { create } from '@bufbuild/protobuf';
@@ -41,8 +41,8 @@ import { runProbe, type ProbeInput, type ProbeResult } from './probe.js';
 export const SERVICE_METHOD = 'RetestRTSPWeakCredential';
 export const COLLECTOR_VERSION = 'rtsp-evidence-0.1.0';
 
-// v1 fixes the attempt deadline and the total budget (design §9); requests
-// carrying anything else are schema-invalid and denied before any work.
+// v1 固定了 attempt deadline 与 total budget（design §9）；携带其他值的
+// 请求属于 schema 非法，在任何操作之前即被拒绝。
 const FIXED_ATTEMPT_TIMEOUT_MS = 3000;
 const FIXED_TOTAL_TIMEOUT_MS = 20000;
 
@@ -54,8 +54,8 @@ const MAX_ALIAS_LENGTH = 64;
 
 export type ServiceDenialCode = PolicyErrorCode | 'REQUEST_INVALID';
 
-// Connect-code semantics: PERMISSION_DENIED maps to Connect CodePermissionDenied,
-// RESOURCE_EXHAUSTED to Connect CodeResourceExhausted.
+// Connect code 语义：PERMISSION_DENIED 映射到 Connect CodePermissionDenied，
+// RESOURCE_EXHAUSTED 映射到 Connect CodeResourceExhausted。
 export class ServiceError extends Error {
   readonly code: 'PERMISSION_DENIED' | 'RESOURCE_EXHAUSTED';
 
@@ -98,8 +98,8 @@ export interface EvidenceServiceDeps {
   readonly config: ServiceConfig;
   readonly gate: ProbeGate;
   readonly resolveDns: (host: string) => string[] | Promise<string[]>;
-  // Policy checkpoint (T8 contract): authorizeProbe invokes it exactly once
-  // on success and never on denial. The real transport lives in `probe`.
+  // 策略检查点（T8 契约）：authorizeProbe 在成功时恰好调用它一次，
+  // 拒绝时从不调用。真实 transport 位于 `probe`。
   readonly dial: (pinnedIp: string, host: string, port: number, path: string) => unknown;
   readonly probe: (input: ProbeInput) => Promise<ProbeResult>;
   readonly writeFailureArtifact: (artifact: FailureArtifact) => void;
@@ -120,8 +120,8 @@ export function createRtspEvidenceService(deps: EvidenceServiceDeps): RtspEviden
     async retestRTSPWeakCredential(request) {
       const gateResult = await deps.gate.run(() => executeProbe(deps, request));
       if (!gateResult.ok) {
-        // Non-blocking capacity refusal: the request performed zero
-        // credential, DNS and target operations and was never queued.
+        // 非阻塞的容量拒绝：该请求执行了零次 credential、DNS 与目标
+        // 操作，且从未被排队。
         throw new ServiceError('RESOURCE_EXHAUSTED', gateResult.message);
       }
       return gateResult.value;
@@ -133,13 +133,13 @@ async function executeProbe(
   deps: EvidenceServiceDeps,
   request: RetestRTSPWeakCredentialRequest,
 ): Promise<RetestRTSPWeakCredentialResponse> {
-  // 1. Defensive request validation — static messages, zero I/O, zero
-  //    credential/DNS/target work.
+  // 1. 防御性请求校验 —— 静态消息，零 I/O，零 credential/DNS/target
+  //    操作。
   const invalid = validateRequestFields(request);
   if (invalid !== null) return deny(deps, request, 'REQUEST_INVALID', invalid);
 
-  // 2. Policy boundary. Every denial returns before DNS/target work except
-  //    the single sanctioned resolution inside authorizeProbe.
+  // 2. 策略边界。除 authorizeProbe 内部那一次获准的解析之外，所有拒绝
+  //    都在 DNS/target 操作之前返回。
   const target: TargetTuple = { host: request.host, port: request.port, path: request.path };
   const outcome = await authorizeProbe(
     target,
@@ -159,9 +159,9 @@ async function executeProbe(
     return deny(deps, request, outcome.code, outcome.message, outcome.targetFingerprint);
   }
 
-  // 3. Probe. The service budgets cap the request (a task can never amplify
-  //    them); transport, attempt kinds and round-trip limits stay owned by
-  //    the probe policy.
+  // 3. probe。service 的 budget 是请求的上限（task 永远无法放大
+  //    它们）；transport、attempt 种类与 round-trip 限制仍归 probe
+  //    policy 所有。
   const evidenceId = deps.generateEvidenceId();
   const auditEventId = deps.generateAuditEventId();
   const result = await deps.probe({
@@ -177,9 +177,9 @@ async function executeProbe(
     collectorVersion: COLLECTOR_VERSION,
   });
 
-  // 4. Sanitized NDJSON evidence log line (design §11.4): run ID, evidence
-  //    ID, target hash, method, outcome enum, elapsed and error classes —
-  //    never credential values, Authorization or raw targets.
+  // 4. 经过脱敏的 NDJSON evidence 日志行（design §11.4）：run ID、
+  //    evidence ID、target 哈希、method、outcome 枚举、elapsed 与 error
+  //    class —— 绝不包含 credential 值、Authorization 或原始 target。
   deps.writeEvidenceLog(
     `${JSON.stringify(evidenceLogLine(request, result, evidenceId, auditEventId, outcome.targetFingerprint))}\n`,
   );

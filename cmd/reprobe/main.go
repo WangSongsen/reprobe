@@ -1,6 +1,6 @@
-// Command reprobe is the deterministic Go CLI behind the Reprobe Agent. The
-// LLM may only launch controlled commands; verdicts, dispatch decisions and
-// artifacts are produced here, never by the model.
+// Command reprobe 是 Reprobe Agent 背后的确定性 Go CLI。LLM
+// 只能启动受控命令；verdict、dispatch 决策与 artifact 都在这里产出，
+// 绝不来自模型。
 package main
 
 import (
@@ -18,11 +18,11 @@ import (
 	"github.com/WangSongsen/reprobe/internal/artifacts"
 )
 
-// artifactKeyEnv names the runtime HMAC key. It is 32 bytes hex-encoded and
-// never written into the artifacts tree.
+// artifactKeyEnv 是运行时 HMAC 密钥的环境变量名。它是 32 字节十六进制
+// 编码，且绝不写入 artifacts 目录树。
 const artifactKeyEnv = "REPROBE_ARTIFACT_KEY"
 
-// OctoBus wiring (integration task fills the real endpoint).
+// OctoBus 接线（真实 endpoint 由集成 task 填写）。
 const (
 	octoBusURLEnv   = "REPROBE_OCTOBUS_URL"
 	octoBusTokenEnv = "REPROBE_OCTOBUS_TOKEN"
@@ -66,8 +66,8 @@ func root() *cobra.Command {
 	}
 
 	dispatch := &cobra.Command{Use: "dispatch", Short: "Deterministic scheduler cell commands"}
-	// The --json flag matches the fixed argv in the scheduler cell
-	// (design §5.1). Output is always JSON; the flag documents the contract.
+	// --json 标志与 scheduler cell 中固定的 argv 一致（设计 §5.1）。
+	// 输出始终是 JSON；该标志用于说明这一契约。
 	dispatchNext := &cobra.Command{
 		Use:   "next",
 		Short: "Run one deterministic scheduler round",
@@ -120,9 +120,9 @@ func root() *cobra.Command {
 	task.AddCommand(enqueue)
 	cmd.AddCommand(task)
 
-	// Each command owns its flag variables: cobra binds parsed values into
-	// these pointers at execute time, so sharing a variable between sibling
-	// commands makes every command depend on its siblings' flag definitions.
+	// 每个命令持有自己的标志变量：cobra 在执行时把解析出的值绑定到
+	// 这些指针上，因此兄弟命令之间共享变量会让每个命令依赖兄弟命令的
+	// 标志定义。
 	var retestHandle, retestAlias string
 	retest := &cobra.Command{
 		Use:   "retest",
@@ -241,11 +241,11 @@ func root() *cobra.Command {
 	return cmd
 }
 
-// evaluatorVersion is recorded in every result; bump with release artifacts.
+// evaluatorVersion 记录在每份 result 中；发布 artifact 时同步递增。
 const evaluatorVersion = "0.1.0"
 
-// loadKey reads the runtime HMAC key from the environment. A missing or
-// malformed key fails closed: no command may run without artifact integrity.
+// loadKey 从环境中读取运行时 HMAC 密钥。密钥缺失或格式错误时
+// fail closed：没有 artifact 完整性保证，任何命令都不得运行。
 func loadKey() (artifacts.Key, error) {
 	var key artifacts.Key
 	raw := os.Getenv(artifactKeyEnv)
@@ -263,9 +263,9 @@ func loadKey() (artifacts.Key, error) {
 	return key, nil
 }
 
-// octoBusClient builds the Connect client for the OctoBus gateway. The
-// gateway HTTP wrapper injects the capability token and the run-scoped
-// User-Agent (design §11.3, offline-tested in internal/app).
+// octoBusClient 构建面向 OctoBus gateway 的 Connect 客户端。gateway
+// HTTP 包装器注入 capability token 与按 run 区分的 User-Agent（设计
+// §11.3，在 internal/app 中离线测试）。
 func octoBusClient() (app.RetestClient, error) {
 	baseURL := os.Getenv(octoBusURLEnv)
 	token := os.Getenv(octoBusTokenEnv)
@@ -275,15 +275,15 @@ func octoBusClient() (app.RetestClient, error) {
 	return app.NewOctoBusRetestClient(baseURL, token, http.DefaultClient)
 }
 
-// pendingLogFetcher fails loudly until the OctoBus CLI integration lands.
+// pendingLogFetcher 在 OctoBus CLI 集成落地之前会明确报错。
 type pendingLogFetcher struct{}
 
 func (pendingLogFetcher) Fetch(_ context.Context, _ string) ([]string, error) {
 	return nil, fmt.Errorf("octobus CLI log retrieval is provisioned in the integration task")
 }
 
-// printJSON writes the marshaled value to the command's configured output
-// stream (default stdout) so callers can redirect it in tests.
+// printJSON 把序列化后的值写入命令配置的输出流（默认 stdout），
+// 以便调用方在测试中重定向它。
 func printJSON(cmd *cobra.Command, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// On-disk artifact names (design §11.1).
+// 磁盘上的 artifact 文件名（design §11.1）
 const (
 	coreDirName       = "core"
 	stagingDirName    = "advisory-staging"
@@ -28,8 +28,7 @@ const (
 	auditName         = "audit-manifest.json"
 )
 
-// Tamper reasons recorded in tampered.json. Keep them stable: they are part
-// of the on-disk audit trail.
+// 记录在 tampered.json 中的篡改原因。保持稳定：它们是磁盘审计轨迹的一部分
 const (
 	tamperManifestMismatch   = "core_manifest_mismatch"
 	tamperManifestSchema     = "manifest_schema_invalid"
@@ -39,8 +38,8 @@ const (
 	tamperUnknownFile        = "unknown_file_in_run_dir"
 	tamperCoreDirMissing     = "core_dir_missing"
 	tamperStagingDirMissing  = "advisory_staging_dir_missing"
-	// The core manifest vanished under a probe-complete marker: the probe
-	// reached the marker, so the torn manifest is tampering, not a crash.
+	// core manifest 在 probe-complete 标记之下消失：probe 已到达标记，
+	// 因此 manifest 撕裂属于篡改而非崩溃
 	tamperCoreManifestMissing = "core_manifest_missing_with_probe_complete"
 )
 
@@ -147,8 +146,8 @@ func (i idempotencyIndex) valid() bool {
 	return current
 }
 
-// fingerprintMarker authenticates the probe-complete marker with the runtime
-// key. It binds the run id: a marker can never be copied between runs.
+// fingerprintMarker 用运行时 key 认证 probe-complete 标记。它绑定 run id：
+// 标记绝不能在 run 之间复制
 func fingerprintMarker(key Key, runID, manifestHash string) string {
 	mac := hmac.New(sha256.New, key[:])
 	mac.Write([]byte("probe-complete:" + runID + ":" + manifestHash))
@@ -169,8 +168,8 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// allowedRunRoot is the exhaustive run directory whitelist (design §11.1).
-// Anything else present is an integrity violation.
+// allowedRunRoot 是完整的 run 目录白名单（design §11.1）。
+// 出现任何其他内容都是完整性违规
 var allowedRunRoot = map[string]bool{
 	coreDirName:       true,
 	stagingDirName:    true,
@@ -185,8 +184,8 @@ var allowedRunRoot = map[string]bool{
 	auditName:         true,
 }
 
-// checkDirEntries enforces the run directory whitelist. Temp files from torn
-// writes are ignored; directories in file positions and vice versa are not.
+// checkDirEntries 强制执行 run 目录白名单。撕裂写入产生的临时文件被忽略；
+// 文件位置上出现目录或反之则不会被放过
 func (s *Store) checkDirEntries(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -204,9 +203,9 @@ func (s *Store) checkDirEntries(dir string) error {
 	}
 	stagingEntries, err := os.ReadDir(filepath.Join(dir, stagingDirName))
 	if errors.Is(err, os.ErrNotExist) {
-		// The run dir exists but its staging subdir is gone: the run reached
-		// probe-complete with a created staging dir, so a missing one is a
-		// deletion, the same tamper class as a byte flip (NFR-010).
+		// run 目录存在但其 staging 子目录消失：run 到达 probe-complete 时
+		// staging 目录已创建，因此缺失属于删除，与字节翻转同属一类篡改
+		// （NFR-010）
 		return verifyErr(ErrTampered, tamperStagingDirMissing)
 	}
 	if err != nil {
@@ -223,8 +222,8 @@ func (s *Store) checkDirEntries(dir string) error {
 	return nil
 }
 
-// integrityError carries the fail-closed kind plus a stable tamper reason so
-// callers can persist an audit trail before returning.
+// integrityError 携带 fail closed 类别与稳定的篡改 reason，使调用方能在
+// 返回之前持久化审计轨迹
 type integrityError struct {
 	kind   error
 	reason string

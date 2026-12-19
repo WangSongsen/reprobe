@@ -13,11 +13,11 @@ import (
 	"github.com/WangSongsen/reprobe/internal/artifacts"
 )
 
-// probeLease is the single active-probe record (design §11.1). It is created
-// exclusively by the dispatcher before the inbox→processing claim and
-// released only by the CLI after probe-complete or a pre-probe failure
-// archive. A crash between those points leaves a stale lease that
-// ReconcileLease classifies.
+// probeLease 是唯一的 active-probe 记录（设计 §11.1）。它仅由
+// dispatcher 在 inbox→processing claim 之前创建，且仅由 CLI 在
+// probe-complete 或 pre-probe 失败归档之后释放。在这两个时点
+// 之间崩溃会留下一个 stale lease，由
+// ReconcileLease 分类。
 type probeLease struct {
 	SchemaVersion string `json:"schema_version"`
 	TaskOwner     string `json:"task_owner"`
@@ -35,19 +35,19 @@ var (
 	ownerRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-// ReconcileResult describes the lease state before a scheduling round.
+// ReconcileResult 描述一轮调度开始前的 lease 状态。
 type ReconcileResult struct {
 	LeaseExists   bool
-	LeaseInvalid  bool // unreadable or schema-invalid: fail closed
-	Ownerless     bool // run owner never filled: the claim-crash window
-	OwnerMismatch bool // run owner belongs to a different task: fail closed
-	Reclaimed     bool // stale-after-probe: removed with an audit event
+	LeaseInvalid  bool // 不可读或 schema 非法：fail closed
+	Ownerless     bool // run owner 从未填写：claim-crash 窗口
+	OwnerMismatch bool // run owner 属于另一个 task：fail closed
+	Reclaimed     bool // stale-after-probe：已删除并记录审计事件
 	RunID         string
 }
 
-// acquireLease creates the lease exclusively. It fails with os.ErrExist when
-// another process holds it; that race is the cross-process serialization of
-// competing dispatchers.
+// acquireLease 以排他方式创建 lease。当另一个进程持有它时
+// 会以 os.ErrExist 失败；这个竞态正是对相互竞争的 dispatcher
+// 的跨进程串行化。
 func (d *Dispatcher) acquireLease(taskOwner string) error {
 	if !ownerRe.MatchString(taskOwner) {
 		return fmt.Errorf("lease: invalid task owner %q", taskOwner)
@@ -66,10 +66,10 @@ func (d *Dispatcher) acquireLease(taskOwner string) error {
 	if err != nil {
 		return err
 	}
-	// A failed write tears the partial lease down. The remove is safe only
-	// because O_EXCL created the file in this call alone: no other dispatcher
-	// can hold or have replaced it, so the cleanup can never destroy a
-	// competing process's lease.
+	// 写入失败会拆除这个不完整的 lease。remove 之所以安全，
+	// 仅仅是因为 O_EXCL 是在本次调用中单独创建该文件的：
+	// 没有其他 dispatcher 能持有或替换它，因此清理绝不会
+	// 摧毁竞争进程的 lease。
 	if _, err := f.Write(raw); err != nil {
 		f.Close()
 		os.Remove(path)
@@ -78,20 +78,20 @@ func (d *Dispatcher) acquireLease(taskOwner string) error {
 	return f.Close()
 }
 
-// AttachRunOwner records the run id the CLI created after its probe began.
-// It is the contract that makes stale-after-probe reclaim safe: a lease with
-// a run owner whose probe-complete marker verifies can be reclaimed; without
-// the owner nothing can be proven and the system fails closed.
+// AttachRunOwner 记录 CLI 在其 probe 开始后创建的 run id。
+// 正是这一契约使 stale-after-probe 回收成为安全操作：lease 带有
+// run owner 且其 probe-complete 标记验证通过时才能被回收；
+// 没有 owner 则什么都无法证明，系统 fail closed。
 //
-// The check-then-write (RunOwner still empty) is a read-modify-write window:
-// it is atomic only against other writes through this Dispatcher, not across
-// processes. Like the artifacts package's writeIndex, it relies on the
-// single-dispatcher architecture — the lease is held exclusively and only the
-// holder's retest command attaches the run owner, so no second writer can
-// interleave. Even if a future multi-writer design allowed one, the atomic
-// rename could only replace the lease with another valid one, never corrupt
-// it; the resulting owner mismatch would then be caught fail-closed by
-// ReconcileLease instead of being silently reclaimed.
+// 这里的 check-then-write（RunOwner 仍为空）是一个
+// read-modify-write 窗口：它只对通过本 Dispatcher 进行的其他写入
+// 是原子的，不跨进程。与 artifacts 包的 writeIndex 一样，它依赖
+// 单 dispatcher 架构 —— lease 被排他持有，只有持有者的 retest
+// 命令才会附加 run owner，因此不会有第二个写入者交错插入。
+// 即便未来的多写入者设计允许这种交错，原子 rename 也只会用
+// 另一个有效的 lease 替换掉它，绝不会损坏它；由此产生的 owner
+// 不匹配会被 ReconcileLease 以 fail-closed 方式捕获，而不是被
+// 静默回收。
 func (d *Dispatcher) AttachRunOwner(runID string) error {
 	if !ownerRe.MatchString(runID) {
 		return fmt.Errorf("lease: invalid run owner %q", runID)
@@ -107,8 +107,8 @@ func (d *Dispatcher) AttachRunOwner(runID string) error {
 	return d.writeLease(lease)
 }
 
-// ReleaseLease removes the lease after probe-complete or a pre-probe failure
-// archive. Idempotent: a missing lease is not an error.
+// ReleaseLease 在 probe-complete 或 pre-probe 失败归档之后删除 lease。
+// 幂等的：lease 不存在不算错误。
 func (d *Dispatcher) ReleaseLease() error {
 	err := os.Remove(filepath.Join(d.cfg.StateDir, leaseName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -117,16 +117,16 @@ func (d *Dispatcher) ReleaseLease() error {
 	return err
 }
 
-// ReconcileLease classifies the lease for one scheduling round.
+// ReconcileLease 为一轮调度对 lease 进行分类。
 func (d *Dispatcher) ReconcileLease(_ context.Context) (ReconcileResult, error) {
 	lease, err := d.readLease()
 	if errors.Is(err, os.ErrNotExist) {
 		return ReconcileResult{}, nil
 	}
 	if err != nil {
-		// Unreadable or strict-decode rejected (unknown fields, duplicate
-		// keys, trailing data): the lease cannot be trusted. It fails closed
-		// as invalid and is never auto-removed (design §11.2.3).
+		// 不可读或被严格解码拒绝（未知字段、重复键、尾部数据）：该 lease
+		// 不可信。它作为非法状态 fail closed，且永不被自动删除
+		// （设计 §11.2.3）。
 		return ReconcileResult{LeaseExists: true, LeaseInvalid: true}, nil
 	}
 	res := ReconcileResult{LeaseExists: true}
@@ -141,17 +141,17 @@ func (d *Dispatcher) ReconcileLease(_ context.Context) (ReconcileResult, error) 
 		res.Ownerless = true
 		return res, nil
 	}
-	// A run owner exists: reclaim only when the probe-complete marker and
-	// core manifest fully verify (design §11.2.2). Any other state — probe
-	// in flight, torn write, tampering — stays busy and fails closed.
+	// 存在 run owner：仅当 probe-complete 标记和 core manifest 都完全验证
+	// 通过时才回收（设计 §11.2.2）。其他任何状态 —— 进行中的 probe、
+	// 撕裂写入、篡改 —— 都保持 busy 并 fail closed。
 	if err := d.cfg.Store.Verify(lease.RunOwner); err != nil {
 		return res, nil
 	}
-	// The verified run proves its own task id (the core manifest is covered
-	// by the probe-complete marker HMAC). The lease's task owner must match
-	// it: a mismatch means this lease does not describe that run, and
-	// reclaiming it would license a probe the dispatcher never granted
-	// (design §11.2.3: owner mismatch fails closed, busy).
+	// 验证通过的 run 证明了自己的 task id（core manifest 被 probe-complete
+	// 标记的 HMAC 覆盖）。lease 的 task owner 必须与之匹配：不匹配
+	// 意味着这个 lease 描述的并不是那个 run，回收它会授权一次
+	// dispatcher 从未授予的 probe（设计 §11.2.3：owner 不匹配则
+	// fail closed、busy）。
 	taskID, err := d.cfg.Store.TaskID(lease.RunOwner)
 	if err != nil {
 		return ReconcileResult{}, err
@@ -203,7 +203,7 @@ func (d *Dispatcher) writeLease(lease probeLease) error {
 	return os.Rename(tmp.Name(), filepath.Join(d.cfg.StateDir, leaseName))
 }
 
-// appendLeaseEvent appends a redacted audit line to the lease event log.
+// appendLeaseEvent 向 lease 事件日志追加一行经过脱敏的审计记录。
 func (d *Dispatcher) appendLeaseEvent(event, runID, taskOwner string) error {
 	line := struct {
 		Event     string `json:"event"`

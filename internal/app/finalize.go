@@ -11,9 +11,8 @@ import (
 	"github.com/WangSongsen/reprobe/internal/report"
 )
 
-// RunFinalize re-verifies the core, assembles the report and the audit
-// manifest, and seals the run with the completion marker. It fails closed on
-// any integrity violation (design §5.3).
+// RunFinalize 重新校验 core，组装 report 与 audit manifest，并用
+// completion 标记将 run 封存。任何完整性违规都会 fail closed（设计 §5.3）。
 func RunFinalize(ctx context.Context, env Env, runID, alias string) error {
 	if !domain.ValidIdentifier(runID) {
 		return fmt.Errorf("invalid run id %q", runID)
@@ -85,13 +84,13 @@ func RunFinalize(ctx context.Context, env Env, runID, alias string) error {
 	}
 	switch action {
 	case artifacts.ActionReuse:
-		return nil // already finalized: verified above, idempotent
+		return nil // 已 finalize：上方已验证，幂等
 	case artifacts.ActionResume:
 	default:
 		return fmt.Errorf("run %s is not probe-complete", run.ID())
 	}
-	// The machine readable report is persisted alongside report.md so the
-	// acceptance gate can inspect the report without re-deriving it.
+	// 机器可读的 report 与 report.md 一并持久化，以便验收 gate 无需
+	// 重新推导即可检查 report。
 	return run.Finalize(artifacts.FinalizeOptions{
 		Report:     rep.Markdown(),
 		ReportJSON: reportJSON,
@@ -99,8 +98,8 @@ func RunFinalize(ctx context.Context, env Env, runID, alias string) error {
 	})
 }
 
-// auditManifest is the local component/hash record; OctoBus log references
-// are attached by the host-side audit step (design §11.3).
+// auditManifest 是本地的组件/哈希记录；OctoBus 日志引用由宿主机侧
+// 的 audit 步骤附加（设计 §11.3）。
 type auditManifest struct {
 	SchemaVersion       string   `json:"schema_version"`
 	RunID               string   `json:"run_id"`

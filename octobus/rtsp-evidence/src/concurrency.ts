@@ -1,15 +1,15 @@
 // ---------------------------------------------------------------------------
-// Non-blocking single-probe capacity gate (SAF-004)
+// 非阻塞的单 probe 容量 gate（SAF-004）
 //
-// At most one probe may be active per instance. When the gate is held, a
-// second concurrent request is answered immediately with ResourceExhausted
-// semantics — it is never queued and its probe function is never invoked, so
-// the refused request performs zero credential lookups, zero DNS resolutions
-// and zero target requests. The gate is released when the probe ends, whether
-// it succeeds, fails or times out.
+// 每个实例同一时刻至多允许一个 probe 处于活动状态。
+// gate 被占用时，第二个并发请求立即以 ResourceExhausted 语义
+// 应答 —— 它不会被排队，其 probe 函数也永远不会被调用，
+// 因此被拒绝的请求执行零次 credential 查询、零次 DNS 解析、
+// 零次目标请求。probe 结束时释放 gate，
+// 无论成功、失败还是超时。
 //
-// v1 pins the instance to a single long-running process; the in-process gate
-// is the second defensive boundary behind the dispatcher probe lease.
+// v1 将实例固定为单个长期运行进程；进程内 gate 是 dispatcher probe lease
+// 之后的第二道防御边界。
 // ---------------------------------------------------------------------------
 
 export type GateBusy = {
@@ -56,15 +56,15 @@ export function createProbeGate(): ProbeGate {
     acquire,
     release,
     async run<T>(fn: () => T | Promise<T>): Promise<GateRunResult<T>> {
-      // Acquire happens synchronously at invocation: the gate is held before
-      // any credential/DNS/target work can start, and the second caller is
-      // answered without waiting for the first probe.
+      // Acquire 在调用时同步发生：gate 在任何 credential/DNS/target
+      // 工作开始之前就已持有，第二个调用者无需等待第一个 probe
+      // 即得到应答。
       if (!acquire()) return BUSY;
       try {
         const value = await fn();
         return { ok: true, value };
       } finally {
-        // Success, failure and timeout all pass through this exit path.
+        // 成功、失败与超时都经由这条退出路径。
         release();
       }
     },

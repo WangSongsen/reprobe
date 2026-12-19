@@ -1,12 +1,12 @@
 // ---------------------------------------------------------------------------
-// HTTP Digest access authentication (RFC 7616 / RFC 2617)
+// HTTP Digest 访问认证（RFC 7616 / RFC 2617）
 //
-// Only Digest is ever generated. Basic is plaintext-over-cleartext and is
-// deliberately never turned into an Authorization header: a Basic challenge
-// resolves to an unsupported-auth decision upstream (SAF-003).
+// 只生成 Digest。Basic 是明文传输，被有意地绝不转换为
+// Authorization header：Basic challenge 在上游解析为 unsupported-auth
+// 决策（SAF-003）。
 //
-// RFC 7616 defaults: algorithm=MD5, qop absent, stale=false, charset=UTF-8.
-// userhash=true is not implemented and is rejected explicitly.
+// RFC 7616 默认值：algorithm=MD5、qop 缺席、stale=false、charset=UTF-8。
+// userhash=true 未实现，并会被显式拒绝。
 // ---------------------------------------------------------------------------
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -39,7 +39,7 @@ const ALGORITHMS: ReadonlyMap<string, DigestAlgorithm> = new Map([
 ]);
 
 // ---------------------------------------------------------------------------
-// Challenge parsing
+// challenge 解析
 // ---------------------------------------------------------------------------
 
 export function parseDigestChallenge(params: string): DigestChallenge {
@@ -52,7 +52,7 @@ export function parseDigestChallenge(params: string): DigestChallenge {
     const name = part.slice(0, separator).trim().toLowerCase();
     const rawValue = part.slice(separator + 1).trim();
     if (fields.has(name)) {
-      // RFC 7616 section 3.3: a server MUST NOT send duplicate parameters.
+      // RFC 7616 第 3.3 节：服务器绝不能发送重复参数。
       throw new DigestParseError('Digest challenge repeats a parameter');
     }
     fields.set(name, parseParamValue(rawValue));
@@ -138,7 +138,7 @@ function parseParamValue(raw: string): string {
   return raw;
 }
 
-// Splits a parameter list on commas outside quoted strings.
+// 在引号字符串之外按逗号切分参数列表。
 function splitParams(params: string): string[] {
   const parts: string[] = [];
   let current = '';
@@ -184,7 +184,7 @@ export function formatNc(counter: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Authorization generation
+// Authorization 生成
 // ---------------------------------------------------------------------------
 
 export interface AuthorizationInput {
@@ -214,10 +214,10 @@ export function generateAuthorization(input: AuthorizationInput): string {
     !useQop &&
     (challenge.algorithm === 'MD5-sess' || challenge.algorithm === 'SHA-256-sess')
   ) {
-    // RFC 7616 section 6.1: the -sess variants mix the cnonce into HA1, so
-    // without qop=auth the cnonce never reaches the server and it cannot
-    // verify the response. Fail closed instead of emitting a doomed
-    // Authorization header.
+    // RFC 7616 第 6.1 节：-sess 变体把 cnonce 混入 HA1，因此没有
+    // qop=auth 时 cnonce 永远到不了服务器，服务器无法验证 response。
+    // 选择 fail closed 而不是发出注定失败的
+    // Authorization header。
     throw new DigestParseError('Digest -sess algorithm requires a qop=auth challenge');
   }
 
@@ -252,7 +252,7 @@ function quote(value: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Challenge set decision: Digest vs Basic vs conflict
+// challenge 集合决策：Digest vs Basic vs conflict
 // ---------------------------------------------------------------------------
 
 export type AuthDecision =
@@ -287,9 +287,9 @@ export function decideAuth(wwwAuthenticateValues: readonly string[]): AuthDecisi
   return { kind: 'digest', challenge: first, duplicateCount: challenges.length };
 }
 
-// Two Digest challenges describe the same authentication context when their
-// realm, nonce, algorithm, qop set and opaque agree. stale is a retry hint,
-// not part of the challenge identity.
+// 当 realm、nonce、algorithm、qop 集合与 opaque 一致时，两个 Digest
+// challenge 描述相同的认证上下文。stale 只是重试提示，
+// 不属于 challenge 身份的一部分。
 function challengesEquivalent(a: DigestChallenge, b: DigestChallenge): boolean {
   return (
     a.realm === b.realm &&

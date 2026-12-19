@@ -1,4 +1,4 @@
-// Package domain validates local artifacts without resolving names or secrets.
+// Package domain 校验本地 artifact，不解析名称或机密。
 package domain
 
 import (
@@ -54,7 +54,7 @@ type Authorization struct {
 	ScopeID string `json:"scope_id"`
 }
 
-// TaskPolicy holds the public allowlist for one capability instance.
+// TaskPolicy 保存一个 capability 实例的公开 allowlist。
 type TaskPolicy struct {
 	ScopeID string
 	Targets []Target
@@ -69,7 +69,7 @@ var (
 	errInvalidTask = errors.New("invalid retest task")
 )
 
-// ParseRetestTask checks the intrinsic contract. Call ValidateTaskPolicy before dispatch.
+// ParseRetestTask 检查内在契约。dispatch 之前调用 ValidateTaskPolicy。
 func ParseRetestTask(raw []byte) (RetestTask, error) {
 	var task RetestTask
 	if len(raw) > MaxTaskBytes || !strictJSON(raw, &task) || !task.valid() {
@@ -108,7 +108,7 @@ func validHost(host string) bool {
 }
 
 func canonicalTime(s string) string {
-	// time.Parse also accepts single-digit hours, comma fractions and overflowing zones.
+	// time.Parse 还会接受个位数的小时、逗号分隔的小数秒和溢出的时区。
 	if !timestamp.MatchString(s) {
 		return ""
 	}
@@ -119,8 +119,8 @@ func canonicalTime(s string) string {
 	return v.UTC().Format(time.RFC3339Nano)
 }
 
-// ValidateTaskPolicy matches whole target tuples. Credential binding remains
-// the responsibility of the service that can access the credential record.
+// ValidateTaskPolicy 匹配完整的 target 元组。凭据绑定仍是能够访问凭据
+// 记录的服务的职责。
 func ValidateTaskPolicy(task RetestTask, policy TaskPolicy) error {
 	if !task.valid() || policy.ScopeID != task.Authorization.ScopeID || !slices.Contains(policy.Targets, task.Target) {
 		return errors.New("task outside configured scope")
@@ -128,8 +128,8 @@ func ValidateTaskPolicy(task RetestTask, policy TaskPolicy) error {
 	return nil
 }
 
-// NormalizeTask uses fixed JSON field order and UTC instants. Preserve exact
-// target spellings, since they participate in the service's authorization check.
+// NormalizeTask 使用固定的 JSON 字段顺序和 UTC 时刻。保留 target 的精确
+// 拼写，因为它们参与服务的授权检查。
 func NormalizeTask(task RetestTask) ([]byte, string, error) {
 	if !task.valid() {
 		return nil, "", errInvalidTask
@@ -143,9 +143,9 @@ func NormalizeTask(task RetestTask) ([]byte, string, error) {
 	return raw, fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), nil
 }
 
-// strictJSON requires every tagged field exactly once, including nullable ones.
-// encoding/json alone folds key case and accepts duplicate members. Never
-// propagate decoder errors that can contain untrusted input.
+// strictJSON 要求每个带 tag 的字段恰好出现一次，包括可空字段。
+// 单靠 encoding/json 会折叠键的大小写并接受重复成员。绝不向外传播可能
+// 包含不可信输入的解码器错误。
 func strictJSON[T any](raw []byte, dst *T) bool {
 	if !utf8.Valid(raw) {
 		return false
@@ -201,7 +201,7 @@ func matchesShape(dec *json.Decoder, shape reflect.Type) bool {
 		closeToken, err := dec.Token()
 		return err == nil && closeToken == json.Delim(']')
 	default:
-		// Unmarshal checks scalar types and numeric ranges.
+		// Unmarshal 检查标量类型和数值范围。
 		_, nested := token.(json.Delim)
 		return !nested
 	}

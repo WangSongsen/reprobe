@@ -1,20 +1,20 @@
 // ---------------------------------------------------------------------------
-// Minimal RTSP client: one DESCRIBE attempt per call
+// 最小 RTSP client：每次调用一次 DESCRIBE attempt
 //
-// Invariants (design §9 / §9.1):
-//  - Only DESCRIBE request lines are ever written.
-//  - Every attempt opens a fresh connection; the client keeps no socket state.
-//  - The connect and each read round trip are bounded by the injected budget
-//    (3s/attempt); no automatic retries, ever.
-//  - The socket is destroyed on every exit path, including errors and
-//    deadlines.
-//  - Redirects (3xx with Location) are never followed.
-//  - latency is measured on a monotonic clock, started BEFORE dialing.
-//  - Basic (or any non-Digest) challenges never produce an Authorization
-//    header (SAF-003); the outcome is unsupported_auth.
+// 不变量（design §9 / §9.1）：
+//  - 只写入 DESCRIBE 请求行，绝不写其他。
+//  - 每次 attempt 都打开全新连接；client 不保留任何 socket 状态。
+//  - connect 与每次读取 round trip 都受注入的 budget 约束
+//    （每次 attempt 3 秒）；绝不自动重试。
+//  - socket 在每条退出路径上都会被销毁，包括错误与
+//    deadline。
+//  - 绝不跟随 redirect（带 Location 的 3xx）。
+//  - latency 用单调时钟测量，在 dial 之前开始计时。
+//  - Basic（或任何非 Digest）challenge 绝不产生 Authorization header
+//    （SAF-003）；其 outcome 是 unsupported_auth。
 //
-// The dial function is injected so tests can drive the transport with a
-// spy socket; the default implementation connects with node:net.
+// dial 函数被注入，使测试可以用 spy socket 驱动 transport；
+// 默认实现使用 node:net 连接。
 // ---------------------------------------------------------------------------
 
 import net from 'node:net';
@@ -25,15 +25,15 @@ import { ResponseAccumulator, RtspParseError, type RtspResponse } from './parser
 
 export const DEFAULT_USER_AGENT = 'reprobe-rtsp-evidence/0.1.0';
 
-// Restricted error taxonomy (design §6.2). The client only produces the
-// transport/protocol subset (deadline_exceeded, dns_failure,
-// connection_refused, connection_reset, io_error, malformed_rtsp,
-// challenge_mismatch). unsupported_auth_scheme, invalid_sdp and
-// unexpected_status are forward declarations for the probe layer, which
-// derives them from the client's outcomes: an unsupported scheme surfaces
-// as the 'unsupported_auth' outcome kind (never as an error class), and
-// SDP validity / status-code verdicts are probe-level judgments. The
-// client never emits these three members.
+// 受限的错误分类体系（design §6.2）。client 只产生 transport/protocol
+// 子集（deadline_exceeded、dns_failure、connection_refused、
+// connection_reset、io_error、malformed_rtsp、challenge_mismatch）。
+// unsupported_auth_scheme、invalid_sdp 与 unexpected_status 是为
+// probe 层预留的前置声明，由 probe 层从 client 的 outcome
+// 推导：不支持的 scheme 表现为 'unsupported_auth' outcome 类型
+// （绝不作为 error class），SDP 有效性与状态码 verdict 是
+// probe 层的判断。client 从不产生
+// 这三个成员。
 export type RtspErrorClass =
   | 'deadline_exceeded'
   | 'dns_failure'
@@ -47,8 +47,8 @@ export type RtspErrorClass =
   | 'unexpected_status';
 
 export interface DescribeTarget {
-  readonly host: string; // original host for RTSP URI / Host semantics
-  readonly connectHost?: string; // pinned address to dial (defaults to host)
+  readonly host: string; // RTSP URI / Host 语义使用的原始 host
+  readonly connectHost?: string; // 要 dial 的被 pin 地址（默认等于 host）
   readonly port: number;
   readonly path: string;
 }
@@ -58,7 +58,7 @@ export interface DigestCredential {
   readonly password: string;
 }
 
-// Narrow structural view of a connected socket; net.Socket satisfies it.
+// 已连接 socket 的窄结构视图；net.Socket 满足该接口。
 export interface SocketLike {
   on(event: 'data', listener: (chunk: Buffer) => void): unknown;
   once(event: 'end', listener: () => void): unknown;
@@ -85,10 +85,10 @@ export type DescribeOutcome =
       readonly body: Buffer;
       readonly latencyMs: number;
       readonly requestsSent: number;
-      // Present when a Digest challenge was consumed on this attempt (an
-      // authenticated resend ran). The probe fingerprints this realm for
-      // cross-attempt comparability; it is absent for anonymous requests
-      // and for responses that never triggered an authenticated resend.
+      // 本次 attempt 消耗了 Digest challenge 时存在（执行了带认证的
+      // 重发）。probe 对该 realm 取 fingerprint 以便跨 attempt 比较；
+      // 匿名请求和从未触发带认证重发的
+      // 响应中此字段缺席。
       readonly challengeRealm?: string;
     }
   | {
@@ -122,7 +122,7 @@ class PrematureEndError extends Error {
 const DIAL_DNS_CODES: ReadonlySet<string> = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ENODATA']);
 
 // ---------------------------------------------------------------------------
-// Entry point
+// 入口
 // ---------------------------------------------------------------------------
 
 export async function performDescribe(
@@ -168,7 +168,7 @@ export async function performDescribe(
         return toResponseOutcome(second, now, startedAt, requestsSent, decision.challenge.realm);
       }
       if (decision.kind === 'unsupported') {
-        // Basic-only (or other unsupported scheme): never send credentials.
+        // 仅 Basic（或其他不支持的 scheme）：绝不发送 credential。
         return {
           kind: 'unsupported_auth',
           scheme: decision.schemes[0] ?? 'unknown',
@@ -185,16 +185,16 @@ export async function performDescribe(
           latencyMs: Math.round(Math.max(0, now() - startedAt)),
         };
       }
-      // 'none': a 401 without any challenge. Return the raw response and let
-      // the orchestration classify it (protocol_error).
+      // 'none'：一个不带任何 challenge 的 401。返回原始响应，
+      // 交由编排层归类（protocol_error）。
     }
 
     return toResponseOutcome(first, now, startedAt, requestsSent);
   } catch (error) {
     return classifyError(error, now, startedAt);
   } finally {
-    // Every exit path — success, failure, timeout, exception — destroys the
-    // socket. Attempts never share connections.
+    // 每条退出路径 —— 成功、失败、超时、异常 —— 都会销毁 socket。
+    // attempt 之间绝不共享连接。
     socket?.destroy();
   }
 }
@@ -223,7 +223,7 @@ function buildRtspUri(target: DescribeTarget): string {
 }
 
 // ---------------------------------------------------------------------------
-// Dialing with a connect deadline
+// 带 connect deadline 的 dial
 // ---------------------------------------------------------------------------
 
 async function dialWithDeadline(
@@ -232,7 +232,7 @@ async function dialWithDeadline(
   options: DescribeOptions,
 ): Promise<SocketLike> {
   const dial = options.dial ?? defaultDial;
-  // A synchronous throw from dial propagates to performDescribe's classifier.
+  // dial 的同步抛出会传播到 performDescribe 的归类器。
   const pending = Promise.resolve(dial(connectHost, port));
 
   return await new Promise<SocketLike>((resolve, reject) => {
@@ -240,7 +240,7 @@ async function dialWithDeadline(
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      // A socket that connects after the deadline must still be destroyed.
+      // deadline 之后才连上的 socket 仍然必须被销毁。
       pending.then(
         (socket) => socket.destroy(),
         () => undefined,
@@ -271,7 +271,7 @@ function defaultDial(host: string, port: number): Promise<SocketLike> {
     const socket = net.connect({ host, port });
     const onError = (error: Error): void => reject(error);
     socket.once('connect', () => {
-      // The round-trip layer owns error handling once connected.
+      // 连接建立后，错误处理归 round-trip 层所有。
       socket.removeListener('error', onError);
       resolve(socket as unknown as SocketLike);
     });
@@ -280,7 +280,7 @@ function defaultDial(host: string, port: number): Promise<SocketLike> {
 }
 
 // ---------------------------------------------------------------------------
-// One bounded request/response round trip with fragmented reads
+// 一次有界 request/response round trip，支持分片读取
 // ---------------------------------------------------------------------------
 
 function performRoundTrip(
@@ -345,7 +345,7 @@ function performRoundTrip(
 }
 
 // ---------------------------------------------------------------------------
-// Error classification (static messages: no secrets, no raw response echoes)
+// 错误归类（静态消息：不含秘密，不回显原始响应）
 // ---------------------------------------------------------------------------
 
 function classifyError(
