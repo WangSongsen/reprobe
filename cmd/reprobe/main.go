@@ -35,6 +35,16 @@ func main() {
 	}
 }
 
+// root 组装命令树。LLM 只能调用这些受控命令，一个任务的生命周期
+// 沿这条确定性路径走完：
+//
+//	task enqueue    严格校验任务并收进 inbox（出队时再校验，双闸防注入）
+//	dispatch next   一轮确定性调度决策（不调模型、不接触目标）
+//	retest          经 OctoBus 探测目标、按规则包评估 evidence、封存 core
+//	advisory submit 校验模型输出并暂存（确定性字段在 schema 之外不可达）
+//	finalize        重校验 core、组装报告、写 completion 封存 run
+//	verify-run      端到端验收已完成 run，产出机器可读 outcome
+//	audit attach    宿主机审计：把 gateway 日志哈希钉进 audit manifest
 func root() *cobra.Command {
 	var (
 		tasksRoot      string
@@ -47,6 +57,10 @@ func root() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	// 三个根路径构成信任边界：tasks 是任务状态机（四态目录），
+	// artifacts 是受 HMAC+SHA-256 保护的证据存储（见 internal/artifacts
+	// 的信任模型），knowledge rules 是评估 evidence、推导 verdict 的
+	// 机器可读规则包。
 	cmd.PersistentFlags().StringVar(&tasksRoot, "tasks-root", "tasks", "task state directory (inbox/processing/done/failed)")
 	cmd.PersistentFlags().StringVar(&artifactsRoot, "artifacts-root", "artifacts", "artifact store root (runs/, state/)")
 	cmd.PersistentFlags().StringVar(&knowledgeRules, "knowledge-rules", "knowledge/rules.json", "machine-readable rule pack")
@@ -65,6 +79,9 @@ func root() *cobra.Command {
 		}, nil
 	}
 
+	// dispatch：确定性 scheduler cell。每轮从任务状态机推导一个动作
+	// （run_agent / resume_advisory / finalize_without_model /
+	// archive_done / busy / noop），JSON 输出供编排器消费。
 	dispatch := &cobra.Command{Use: "dispatch", Short: "Deterministic scheduler cell commands"}
 	// --json 标志与 scheduler cell 中固定的 argv 一致（设计 §5.1）。
 	// 输出始终是 JSON；该标志用于说明这一契约。
@@ -93,6 +110,8 @@ func root() *cobra.Command {
 	dispatch.AddCommand(dispatchNext)
 	cmd.AddCommand(dispatch)
 
+	// task enqueue：任务入队的第一道闸。enqueue 时严格校验 schema，
+	// dispatcher 出队时还会再校验一遍，绕过校验的文件不可能到达模型。
 	task := &cobra.Command{Use: "task", Short: "Task admission commands"}
 	enqueueFile := ""
 	enqueue := &cobra.Command{
@@ -124,6 +143,10 @@ func root() *cobra.Command {
 	// 这些指针上，因此兄弟命令之间共享变量会让每个命令依赖兄弟命令的
 	// 标志定义。
 	var retestHandle, retestAlias string
+	// retest：核心探测动作。解析幂等键 → OctoBus 探测目标 → 按规则包
+	// 确定性评估 evidence → 封存 core 并释放 lease。--task-handle 是
+	// dispatcher 签发的不透明句柄（先过 ValidHandle，防路径注入），
+	// --asset-alias 是报告中的资产别名，与真实探测地址解耦。
 	retest := &cobra.Command{
 		Use:   "retest",
 		Short: "Probe one claimed task through OctoBus and seal the evidence",
@@ -152,6 +175,9 @@ func root() *cobra.Command {
 	cmd.AddCommand(retest)
 
 	var advisoryRun string
+	// advisory submit：模型输出的唯一受控入口。从 stdin 读模型生成的
+	// advisory，按契约校验后暂存进 run 的 staging；verdict 等确定性
+	// 字段不在 schema 里，模型在构造上就写不了。
 	advisory := &cobra.Command{Use: "advisory", Short: "Advisory staging commands"}
 	advisorySubmit := &cobra.Command{
 		Use:   "submit",
@@ -178,6 +204,9 @@ func root() *cobra.Command {
 	cmd.AddCommand(advisory)
 
 	var finalizeRun, finalizeAlias string
+	// finalize：封存动作。重校验 core 后组装 report 与 audit manifest，
+	// 写 completion 标记。封存后 run 变为可复用（ActionReuse），
+	// 绝不允许重新认证目标。
 	finalize := &cobra.Command{
 		Use:   "finalize",
 		Short: "Re-verify the core, assemble the report and seal the run",
@@ -199,6 +228,8 @@ func root() *cobra.Command {
 	cmd.AddCommand(finalize)
 
 	var verifyRunID string
+	// verify-run：验收/审计入口。端到端复查知识包版本、跨 artifact
+	// 绑定、evidence 引用与规则 id，返回机器可读 outcome。
 	verifyRun := &cobra.Command{
 		Use:   "verify-run",
 		Short: "Re-check one completed run end to end",
@@ -220,6 +251,8 @@ func root() *cobra.Command {
 	cmd.AddCommand(verifyRun)
 
 	var auditRun string
+	// audit attach：宿主机侧审计命令。把 OctoBus gateway 日志哈希钉进
+	// run 的 audit manifest；agent sandbox 绝不运行它。
 	audit := &cobra.Command{Use: "audit", Short: "Host-side audit commands"}
 	auditAttach := &cobra.Command{
 		Use:   "attach",
