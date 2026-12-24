@@ -37,7 +37,7 @@ Traditional weak-credential retests conflate "the server accepted the request" w
 
 - **Local (macOS, Apple Silicon)**: `bash scripts/deploy-local.sh` (idempotent), or step-by-step in [docs/local-deploy-practice.md](docs/local-deploy-practice.md).
 - **Fresh machine**: [docs/deploy-fresh-machine.md](docs/deploy-fresh-machine.md), including the OctoBus bootstrap → "reborn" container transition (§5e) required for host-reboot self-healing.
-- **Cloud deployment (delivery target)**: Aliyun ECS, CentOS 7 x86_64. Login: `root@8.154.46.168`, port 22, SSH (the examiner's public key is installed in `authorized_keys`). Services bind `127.0.0.1` only (7410 platform, 9000 OctoBus); the RTSP lab publishes no host ports; the security group allows SSH only. Platform control plane requires HTTP Basic auth plus an API secret.
+- **Cloud deployment (delivery target)**: Aliyun ECS, CentOS 7 x86_64. SSH access is public-key based (the examiner's key is installed in `authorized_keys`); login address, user and port are delivered in the exam submission form rather than in this public README. Services bind `127.0.0.1` only (7410 platform, 9000 OctoBus); the RTSP lab publishes no host ports; the security group allows SSH only. Platform control plane requires HTTP Basic auth plus an API secret.
 
 ## Problems encountered and how they were handled
 
