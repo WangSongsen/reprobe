@@ -1,5 +1,7 @@
 # Local evidence-review chain
 
+[简体中文指南](local-evidence-review.zh-CN.md)
+
 The `evidence-review` capability evaluates the pinned synthetic bundle
 `bundle-01`. OctoBus imports the service, starts its Node runtime on demand
 and exposes one authenticated Connect method. The Go worker produces the

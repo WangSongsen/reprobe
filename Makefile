@@ -1,7 +1,7 @@
 export GOTOOLCHAIN := local
 export GOWORK := off
 
-.PHONY: verify-toolchain check-images smoke-scheduler test
+.PHONY: verify-toolchain check-images smoke-scheduler demo-local test
 verify-toolchain:
 	bash scripts/verify-toolchain.sh --install
 	node_modules/.bin/protoc-gen-es --version | grep -Fx 'protoc-gen-es v2.17.0'
@@ -12,6 +12,10 @@ check-images:
 
 smoke-scheduler:
 	bash tests/upstream/agent-compose-command-smoke.sh
+
+demo-local:
+	GOPROXY=off GOSUMDB=off $(MAKE) smoke-scheduler
+	GOPROXY=off GOSUMDB=off go run ./cmd/reprobe-demo
 
 test: verify-toolchain smoke-scheduler
 	go test ./...

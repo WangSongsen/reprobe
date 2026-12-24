@@ -124,17 +124,46 @@ if [[ ! -d /tmp/octobus-linux/package/node_modules/@chaitin-ai/octobus-linux-arm
   docker exec "$OCTOBUS_CONTAINER" sh -c \
     'cd /opt/octobus && npm init -y >/dev/null 2>&1 && npm install @chaitin-ai/octobus@0.11.0 @chaitin-ai/octobus-linux-arm64@0.11.0 --no-audit --no-fund >/dev/null'
 fi
-# 坑 #5'：杀掉残留 daemon 再起（launcher 的子进程才占端口）
-docker exec "$OCTOBUS_CONTAINER" sh -c \
-  'for p in $(ls /proc 2>/dev/null | grep -E "^[0-9]+$"); do tr "\0" " " < /proc/$p/cmdline 2>/dev/null | grep -q "octobus serve" && kill $p 2>/dev/null; done' || true
-sleep 2
-# 坑 #3：必须 0.0.0.0（端口映射走桥接 IP，绑 loopback 会 EOF）
-docker exec -d "$OCTOBUS_CONTAINER" node \
-  /opt/octobus/node_modules/@chaitin-ai/octobus/bin/octobus.js serve --data-dir /data --addr 0.0.0.0:9000
-sleep 6
+# 坑 #11（重启自愈）：最终形态是 daemon 主进程 + --restart=always；
+#        exec 起 daemon 只在 bootstrap 形态（sleep infinity）下需要
+if docker inspect -f '{{join .Config.Cmd " "}}' "$OCTOBUS_CONTAINER" 2>/dev/null | grep -q 'sleep infinity'; then
+  # 坑 #5'：杀掉残留 daemon 再起（launcher 的子进程才占端口）
+  docker exec "$OCTOBUS_CONTAINER" sh -c \
+    'for p in $(ls /proc 2>/dev/null | grep -E "^[0-9]+$"); do tr "\0" " " < /proc/$p/cmdline 2>/dev/null | grep -q "octobus serve" && kill $p 2>/dev/null; done' || true
+  sleep 2
+  # 坑 #3：必须 0.0.0.0（端口映射走桥接 IP，绑 loopback 会 EOF）
+  # 首次播种必须带 bootstrap token（全新数据目录没有 admin token）
+  docker exec -d -e OCTOBUS_BOOTSTRAP_ADMIN_TOKEN="${OCTOBUS_ADMIN_TOKEN:-lab-admin-token}" "$OCTOBUS_CONTAINER" node \
+    /opt/octobus/node_modules/@chaitin-ai/octobus/bin/octobus.js serve --data-dir /data --addr 0.0.0.0:9000
+  sleep 6
+fi
 
 step "3b. deploy.sh 完整部署链路（staging→import→instance→capset→token→verify）"
 (cd "$REPO_ROOT" && bash deploy/octobus/deploy.sh)
+
+step "3b-2. 换血：bootstrap 容器 → daemon 主进程 + restart=always"
+# 坑 #11（重启自愈实测）：sleep infinity + exec 形态在宿主机重启后不
+#       自愈（两轮 reboot 实测第一轮暴露）；daemon 作容器主进程 +
+#       --restart=always 后，容器重启=daemon 自动重启、宿主机重启=容器自动回来
+# 坑 #12（ADDRESS_DENIED）：必须 create → connect → start 顺序，先挂网
+#       再启动；否则实例启动时尚未挂网，node DNS 解析器持有过期状态，
+#       能力调用报 403 ADDRESS_DENIED（reboot 实测次生坑）
+if ! docker inspect -f '{{join .Config.Cmd " "}}' "$OCTOBUS_CONTAINER" 2>/dev/null | grep -q 'octobus.js serve'; then
+  echo "容器仍是 bootstrap 形态 → 换血（数据全在挂载卷，无损；protoc 丢失无碍——import 已完成）"
+  docker rm -f "$OCTOBUS_CONTAINER" >/dev/null
+  docker create --name "$OCTOBUS_CONTAINER" \
+    --restart=always \
+    -p 127.0.0.1:9000:9000 \
+    -e OCTOBUS_BOOTSTRAP_ADMIN_TOKEN="${OCTOBUS_ADMIN_TOKEN:-lab-admin-token}" \
+    -v /tmp/octobus-linux/package:/opt/octobus \
+    -v "$HOME/.reprobe/octobus-linux-data:/data" \
+    -v "$REPO_ROOT:/work" \
+    docker.1ms.run/library/node:24-slim \
+    node /opt/octobus/node_modules/@chaitin-ai/octobus/bin/octobus.js serve --data-dir /data --addr 0.0.0.0:9000
+  docker network connect reprobe-lab_lab "$OCTOBUS_CONTAINER"
+  docker start "$OCTOBUS_CONTAINER"
+  sleep 6
+fi
 
 step "3c. 验证 catalog 白名单"
 node_modules/@chaitin-ai/octobus-darwin-arm64/bin/octobus --addr "$OCTOBUS_ADDR" catalog reprobe --connect

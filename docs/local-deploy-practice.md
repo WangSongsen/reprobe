@@ -16,7 +16,9 @@
 3. **OctoBus 端口映射 EOF**：daemon 绑 `127.0.0.1` 时，Docker 端口转发走桥接 IP 绕过了容器 loopback → 宿主机连上就空响应。**必须 `--addr 0.0.0.0:9000`**。
 4. **macOS 清 /tmp**：`/tmp/octobus-linux/package`（容器 /opt/octobus 的挂载源）会被清掉，每次重启容器后检查并重装 npm 包。
 5. **daemon 是 launcher 的子进程**：杀 `node .../octobus.js serve` 杀不掉真身（子进程 `octobus-linux-arm64/bin/octobus serve` 还占着 9000），要按 /proc 找到真正 PID 再 kill。
-6. **macOS 自带 bash 3.2 的 source 坑**：`source <(grep ...)` 在 bash 3.2 下不生效（变量静默为空，配合 `set -u` 直接崩），必须用命令替换写法：`export AUTH_SECRET="$(grep -E '^AUTH_SECRET=' .env | head -1 | cut -d= -f2-)"`。
+6. **重启不自愈**（坑 #11）：`sleep infinity` + exec 起 daemon 的 bootstrap 形态在宿主机重启后不会自己回来（2026-12-24 两轮 reboot 实测第一轮暴露，能力调用全挂）→ 必须换血为 daemon 主进程 + `--restart=always`（见第 4 步 3e）。
+7. **ADDRESS_DENIED**（坑 #12）：换血时若先启动容器再挂网，实例启动时未挂网，node DNS 解析器持有过期状态，能力调用报 403 `ADDRESS_DENIED`（"no addresses resolved for target"）→ 必须 create → connect → start 顺序。
+8. **macOS 自带 bash 3.2 的 source 坑**：`source <(grep ...)` 在 bash 3.2 下不生效（变量静默为空，配合 `set -u` 直接崩），必须用命令替换写法：`export AUTH_SECRET="$(grep -E '^AUTH_SECRET=' .env | head -1 | cut -d= -f2-)"`。
 
 ## 第 0 步：前置条件
 
@@ -75,8 +77,8 @@ mkdir -p /tmp/octobus-linux/package
 docker exec reprobe-octobus sh -c 'cd /opt/octobus && npm init -y >/dev/null 2>&1 && \
   npm install @chaitin-ai/octobus@0.11.0 @chaitin-ai/octobus-linux-arm64@0.11.0 --no-audit --no-fund'
 
-# 3b. 起 daemon（0.0.0.0！坑 #3）
-docker exec -d reprobe-octobus node \
+# 3b. 起 daemon（0.0.0.0！坑 #3；首次播种必须带 bootstrap token）
+docker exec -d -e OCTOBUS_BOOTSTRAP_ADMIN_TOKEN=lab-admin-token reprobe-octobus node \
   /opt/octobus/node_modules/@chaitin-ai/octobus/bin/octobus.js serve --data-dir /data --addr 0.0.0.0:9000
 sleep 6
 docker exec reprobe-octobus sh -c 'awk "NR>1 && \$4==\"0A\" && \$2==\"00000000:2328\" {print \"listening 0.0.0.0:9000\"}" /proc/net/tcp'
@@ -89,6 +91,26 @@ bash deploy/octobus/deploy.sh
 
 # 3d. 验证 catalog 白名单（恰好 1 个 Connect 方法，grpc/mcp 为空）
 node_modules/@chaitin-ai/octobus-darwin-arm64/bin/octobus --addr 127.0.0.1:9000 catalog reprobe --connect
+
+# 3e. 换血：bootstrap 容器 → 重启自愈形态（坑 #11/#12，见 scripts/deploy-local.sh 3b-2）
+#     sleep infinity + exec 形态在宿主机重启后不自愈（两轮 reboot 实测第一轮暴露）；
+#     daemon 主进程 + --restart=always + 先挂网再启动（create→connect→start），
+#     否则实例启动时未挂网，node DNS 过期状态 → 能力调用 403 ADDRESS_DENIED
+docker rm -f reprobe-octobus
+docker create --name reprobe-octobus \
+  --restart=always \
+  -p 127.0.0.1:9000:9000 \
+  -e OCTOBUS_BOOTSTRAP_ADMIN_TOKEN=lab-admin-token \
+  -v /tmp/octobus-linux/package:/opt/octobus \
+  -v "$HOME/.reprobe/octobus-linux-data:/data" \
+  -v "$PWD:/work" \
+  docker.1ms.run/library/node:24-slim \
+  node /opt/octobus/node_modules/@chaitin-ai/octobus/bin/octobus.js serve --data-dir /data --addr 0.0.0.0:9000
+docker network connect reprobe-lab_lab reprobe-octobus
+docker start reprobe-octobus
+sleep 6
+node_modules/@chaitin-ai/octobus-darwin-arm64/bin/octobus --addr 127.0.0.1:9000 status
+# 预期 services=1 status=ok（实例由 daemon 自动拉起）
 ```
 
 ## 第 5 步：编译 reprobe CLI
@@ -134,8 +156,7 @@ cat artifacts/runs/<run_id>/core/result.json | python3 -m json.tool
 ## 回滚 / 重练
 
 ```bash
-docker exec reprobe-octobus sh -c 'kill $(...找 serve 进程...)'   # 停 daemon
-docker stop reprobe-octobus                                        # 停容器
+docker stop reprobe-octobus                                        # 停容器（换血后 daemon 即主进程，停容器=停 daemon）
 docker compose -f deploy/lab/compose.yaml down                     # 拆 lab
 (cd "$HOME/002_天防安全/优秀的项目-学习/agent-compose" && docker compose down)  # 停平台
 # 数据都在（平台 data.db、octobus-linux-data、artifacts/），重练从第 1 步开始

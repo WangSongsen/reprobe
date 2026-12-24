@@ -18,3 +18,5 @@ bash scripts/verify-all.sh
 ```
 
 The [verification snapshot](docs/local-acceptance.md#verification-snapshot) records the current failed Git history scan and the separate image-reference blocker. Local fixture evidence covers selected parts of the system. Lab integration, the deployed scheduler and provider workflow, cloud deployment and delivery access remain pending. The [requirement trace](docs/requirements.md) records the scope of each check and the remaining evidence.
+
+For a local synthetic demo with the same tools and caches on `PATH`, run `make demo-local`. It first runs the one-minute scheduler fixture, then evaluates the fixed synthetic evidence and prints the temporary directory containing `report.md` and `report.json`. For report replay alone, run `GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local go run ./cmd/reprobe-demo` from the repository root. The demo requires no Docker services or device connection and does not run the deployed workflow.

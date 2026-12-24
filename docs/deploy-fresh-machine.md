@@ -171,7 +171,11 @@ bash deploy/lab/verify-rtsp.sh                             # 期望 summary: pas
 
 ## 5. 部署 OctoBus（全新数据，全链路初始化）
 
-### 5a. ⚠️ 创建 reprobe-octobus 容器（挂到 lab 内网）
+### 5a. ⚠️ 创建 bootstrap 容器（挂到 lab 内网）
+
+> 这一形态（`sleep infinity` + exec 起 daemon）只用于**初始化安装**，
+> 全部注册完成后必须换血为最终形态（§5e），否则宿主机重启后不
+> 自愈（2026-12-24 两轮 reboot 实测：第一轮暴露此缺陷）。
 
 ```bash
 mkdir -p /tmp/octobus-linux/package ~/.reprobe/octobus-linux-data
@@ -231,7 +235,47 @@ deploy.sh 在全新机器上的行为：detect daemon 已在跑（5b）→ stagi
 sha256）→ 建实例 → 建 capset（恰好 1 方法）→ 注入 capset token → verify。
 **从此这台机器的 token 就是你自己定的值**，不是 lab-* 预设值。
 
-### 5e. 验证
+### 5e. ⚠️ 换血：bootstrap 容器 → 重启自愈形态
+
+5a–5d 完成后，service/instance/capset/token 都已落库（在挂载卷里），
+bootstrap 容器的使命结束。换成最终形态：
+
+```bash
+# 1. 销毁 bootstrap 容器（数据全在 ~/.reprobe/octobus-linux-data 卷里，无损）
+docker rm -f reprobe-octobus
+
+# 2. create（不启动！）→ connect → start，顺序不能反：
+#    先挂网再启动，否则 daemon 启动时实例尚未挂网，node DNS 解析器
+#    会持有过期状态，能力调用报 403 ADDRESS_DENIED（reboot 实测次生坑）
+docker create --name reprobe-octobus \
+  --restart=always \
+  -p 127.0.0.1:9000:9000 \
+  -e OCTOBUS_BOOTSTRAP_ADMIN_TOKEN=<5b 播种的 admin token> \
+  -v /tmp/octobus-linux/package:/opt/octobus \
+  -v ~/.reprobe/octobus-linux-data:/data \
+  -v <repo 绝对路径>:/work \
+  docker.1ms.run/library/node:24-slim \
+  node /opt/octobus/node_modules/@chaitin-ai/octobus/bin/octobus.js serve --data-dir /data --addr 0.0.0.0:9000
+docker network connect reprobe-lab_lab reprobe-octobus
+docker start reprobe-octobus
+sleep 6
+node_modules/@chaitin-ai/octobus-darwin-arm64/bin/octobus --addr 127.0.0.1:9000 status
+# 预期 services=1 status=ok；实例由 daemon 启动恢复机制自动拉起（无需手动 start）
+```
+
+**形态对比**：
+
+| | bootstrap（初始化用） | 最终（常驻用） |
+| --- | --- | --- |
+| 容器 CMD | `sleep infinity` | daemon `serve`（主进程） |
+| daemon 启动 | `docker exec -d` | 随容器自动 |
+| 重启策略 | 无 | `--restart=always` |
+| 宿主机重启后 | 不回来 | 自动恢复（含实例） |
+
+bootstrap 容器里 apt 装的 protoc 在换血后会丢——没关系，service
+import 只在 5d 需要 protoc（服务端编译 descriptor），此后不再需要。
+
+### 5f. 验证
 
 ```bash
 node_modules/@chaitin-ai/octobus-darwin-arm64/bin/octobus --addr 127.0.0.1:9000 catalog reprobe --connect

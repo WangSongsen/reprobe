@@ -335,3 +335,4 @@ printf '%s' "$CATALOG_OUT" | grep -qF "$METHOD_FULL" \
 echo "deploy.sh: OK — service=$SERVICE_ID instance=$INSTANCE_ID capset=$CAPSET_ID method=$METHOD_FULL"
 echo "deploy.sh: daemon data dir: $DATA_DIR (access.log lives here; read via 'octobus logs')"
 echo "deploy.sh: restart recovery: daemon reconcile restarts the long-running instance automatically (default 5m; see 'octobus serve --help')"
+echo "deploy.sh: container recovery: requires daemon-as-main-process + --restart=always (bootstrap form does NOT survive host reboot; see docs/deploy-fresh-machine.md §5e)"

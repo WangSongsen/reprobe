@@ -1,0 +1,156 @@
+# RTSP repro lab: three MediaMTX-backed targets plus a silent blackhole,
+# isolated on an internal bridge network with no published ports
+# (spec 10: lab binds Docker internal network only, host publishes
+# nothing, no egress).
+#
+# Static track: every MediaMTX target serves a fixed /stream path via
+# the "alwaysAvailable" mode — with no publisher connected, mediamtx
+# plays its built-in offline H264 segment on repeat, so an authorized
+# DESCRIBE stably returns 200 + parseable SDP instead of 404. This is
+# the spec-10 static H264 track and needs no publisher, recording or
+# ffmpeg. See mediamtx/*.yml.
+#
+# Digest auth: mediamtx v1.22.1 (gortsplib) sends `nonce=""` in its
+# Digest challenge and rejects RFC-compliant client responses, while
+# the probe requires a non-empty nonce (RFC 7616). rtsp-weak and
+# rtsp-fixed therefore run a digest-terminating front
+# (rtsp-digest-front.py) that presents the proper challenge, validates
+# credentials locally (rejected requests never reach MediaMTX) and
+# relays authorized DESCRIBE to the shared mtx-backend MediaMTX for the
+# real alwaysAvailable SDP.
+#
+# Credentials are fake, test-only values (spec 8.2; never production
+# credentials). They reach each front container as environment
+# variables; this file hardcodes no secrets. Override with
+# MEDIAMTX_WEAK_USER / MEDIAMTX_WEAK_PASS / MEDIAMTX_FIXED_USER /
+# MEDIAMTX_FIXED_PASS.
+#
+# Usage (from the repository root):
+#   deploy/lab/rebuild-mediamtx.sh
+#   docker compose -f deploy/lab/compose.yaml up -d --wait
+#   deploy/lab/verify-rtsp.sh
+#   docker compose -f deploy/lab/compose.yaml down
+name: reprobe-lab
+
+services:
+  # Historical weak credential is still valid: anonymous -> 401 +
+  # Digest challenge, historical creds -> 200 + SDP, any other
+  # password -> 401. Expected verdict: confirmed (spec 10).
+  rtsp-weak:
+    image: docker.1ms.run/library/python:3.11-slim
+    command: ["python3", "-u", "/opt/rtsp-digest-front.py"]
+    environment:
+      MTX_USER: "${MEDIAMTX_WEAK_USER:-admin}"
+      MTX_PASS: "${MEDIAMTX_WEAK_PASS:-admin123}"
+      MTX_BACKEND: mtx-backend:8554
+    volumes:
+      - ./rtsp-digest-front.py:/opt/rtsp-digest-front.py:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    networks:
+      lab:
+        aliases:
+          - rtsp-weak.lab.internal
+    restart: unless-stopped
+
+  # Remediated target: anonymous and the historical credential both
+  # fail here (deliberately rotated password). Expected verdict:
+  # fixed (spec 10).
+  rtsp-fixed:
+    image: docker.1ms.run/library/python:3.11-slim
+    command: ["python3", "-u", "/opt/rtsp-digest-front.py"]
+    environment:
+      MTX_USER: "${MEDIAMTX_FIXED_USER:-admin}"
+      MTX_PASS: "${MEDIAMTX_FIXED_PASS:-replaced-weak-pw-2026}"
+      MTX_BACKEND: mtx-backend:8554
+    volumes:
+      - ./rtsp-digest-front.py:/opt/rtsp-digest-front.py:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    networks:
+      lab:
+        aliases:
+          - rtsp-fixed.lab.internal
+    restart: unless-stopped
+
+  # Shared MediaMTX backend: anonymous, alwaysAvailable /stream. The
+  # digest fronts relay authorized DESCRIBE here so the probe receives
+  # MediaMTX's real SDP; it is not a probe target itself.
+  mtx-backend:
+    image: reprobe-lab/mediamtx:1.22.1-pinned-amd64
+    # Single arg: the config path (image entrypoint is ["mediamtx"]).
+    command: ["/etc/mediamtx/noauth.yml"]
+    volumes:
+      - ./mediamtx/noauth.yml:/etc/mediamtx/noauth.yml:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    networks:
+      - lab
+    restart: unless-stopped
+
+  # Anonymous access works without any challenge. Expected verdict:
+  # unauthorized (spec 10).
+  rtsp-noauth:
+    image: reprobe-lab/mediamtx:1.22.1-pinned-amd64
+    # Single arg: the config path (image entrypoint is ["mediamtx"]).
+    command: ["/etc/mediamtx/noauth.yml"]
+    volumes:
+      - ./mediamtx/noauth.yml:/etc/mediamtx/noauth.yml:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    networks:
+      lab:
+        aliases:
+          - rtsp-noauth.lab.internal
+    restart: unless-stopped
+
+  # Blackhole: accepts TCP connections on 8554 and never sends a
+  # single byte back, exercising the probe per-attempt and total
+  # deadlines. Expected verdict: inconclusive (spec 10). Each nc
+  # invocation serves one connection: the `cat` helper keeps the
+  # connection open (silence) and exits when the client disconnects,
+  # so nc re-listens immediately. The network alias "blackhole" is
+  # provided for callers using the short name.
+  rtsp-blackhole:
+    image: docker.1ms.run/library/alpine:3.19
+    command:
+      - sh
+      - -c
+      - "while true; do nc -l -p 8554 -e sh -c 'cat >/dev/null'; done"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    networks:
+      lab:
+        aliases:
+          - blackhole
+          - rtsp-blackhole.lab.internal
+    restart: unless-stopped
+
+# Internal-only bridge: no published ports, no host access, no egress.
+networks:
+  lab:
+    internal: true

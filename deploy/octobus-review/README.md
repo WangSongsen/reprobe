@@ -1,5 +1,7 @@
 # OctoBus evidence review
 
+[简体中文指南](../../docs/local-evidence-review.zh-CN.md)
+
 The `evidence-review` service reviews the pinned synthetic bundle `bundle-01`.
 The unary method is `reprobereview.v1.EvidenceReviewService/Review`. The
 request takes `runId` (1–64 lowercase ASCII letters, digits or hyphens,
